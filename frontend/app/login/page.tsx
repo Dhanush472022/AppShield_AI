@@ -68,68 +68,31 @@ function evaluatePasswordStrength(pwd: string): PasswordStrengthReport {
   };
 }
 
-function PasswordStrengthMeter({ password }: { password: string }) {
+function PasswordMicroIndicator({ password }: { password: string }) {
   if (!password) return null;
   const strength = evaluatePasswordStrength(password);
 
   return (
-    <div className="mt-2 p-3 rounded-xl bg-slate-50/90 border border-slate-200/90 shadow-xs transition-all duration-200">
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-semibold text-slate-700">Password Strength:</span>
-          <span className={`text-[11px] font-bold ${strength.textColor}`}>
-            {strength.label}
-          </span>
+    <div className="mt-1.5 flex items-center justify-between text-[11px]">
+      <div className="flex items-center gap-1.5">
+        <div className="flex gap-1 items-center">
+          {[1, 2, 3, 4].map((i) => {
+            const active = strength.score >= (i === 4 ? 5 : i + 1);
+            return (
+              <span
+                key={i}
+                className={`h-1 w-4 rounded-full transition-all duration-300 ${
+                  active ? strength.barColor : "bg-slate-200"
+                }`}
+              />
+            );
+          })}
         </div>
-        <span className="text-[10px] font-mono text-slate-500">
-          {strength.score}/5 requirements
+        <span className={`text-[11px] font-semibold ${strength.textColor}`}>
+          {strength.label}
         </span>
       </div>
-
-      {/* 5-segment animated indicator */}
-      <div className="grid grid-cols-5 gap-1 mb-2.5">
-        {[1, 2, 3, 4, 5].map((idx) => {
-          const active = strength.score >= idx;
-          return (
-            <div
-              key={idx}
-              className={`h-1.5 rounded-full transition-all duration-300 ${
-                active ? strength.barColor : "bg-slate-200"
-              }`}
-            />
-          );
-        })}
-      </div>
-
-      {/* Requirements checklist */}
-      <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
-        <ChecklistItem met={strength.minLength} label="8+ characters" />
-        <ChecklistItem met={strength.hasUpper} label="Uppercase (A-Z)" />
-        <ChecklistItem met={strength.hasLower} label="Lowercase (a-z)" />
-        <ChecklistItem met={strength.hasNumber} label="Number (0-9)" />
-        <ChecklistItem met={strength.hasSpecial} label="Special character (!@#...)" className="col-span-2" />
-      </div>
-    </div>
-  );
-}
-
-function ChecklistItem({ met, label, className = "" }: { met: boolean; label: string; className?: string }) {
-  return (
-    <div
-      className={`flex items-center gap-1.5 py-0.5 transition-colors duration-150 ${
-        met ? "text-emerald-700 font-medium" : "text-slate-500 font-normal"
-      } ${className}`}
-    >
-      <span
-        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-200 shrink-0 ${
-          met
-            ? "bg-emerald-600 text-white shadow-xs"
-            : "bg-slate-200 text-slate-400"
-        }`}
-      >
-        {met ? "✓" : "•"}
-      </span>
-      <span className="truncate">{label}</span>
+      <span className="text-[10px] text-slate-400">Min 8 chars, mixed case, numbers & symbols</span>
     </div>
   );
 }
@@ -440,453 +403,518 @@ export default function LoginPage() {
     <main className="ag-page">
       <div className="ag-layout">
         <div className="ag-card">
-          {/* ── AppShield AI Brand Header ── */}
-          <div className="ag-header">
-            <div className="ag-logo-wrapper">
-              <AppShieldLogo size={44} />
-            </div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-1.5 justify-center">
-              <span>AppShield</span>
-              <span className="text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200/60">
-                AI
-              </span>
-            </h1>
-            <p className="text-[10px] font-mono text-slate-400 uppercase tracking-wider mt-1">{APP_TAGLINE}</p>
-          </div>
-
-          {/* ── Section Title ── */}
-          <div className="ag-section">
-            <h2 className="text-base font-bold text-slate-900 tracking-tight">
-              {sectionMeta.title}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed font-sans">
-              {sectionMeta.subtitle}
-            </p>
-          </div>
-
-          {/* ── Form Section ── */}
-          {mode === "login" || mode === "signup" ? (
-            <form className="ag-form" onSubmit={handleSubmit} noValidate>
-              {mode === "login" ? (
-                /* ────── LOGIN FIELDS ────── */
-                <>
-                  {/* Username or Email */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <User className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-username-or-email"
-                        type="text"
-                        value={usernameOrEmail}
-                        onChange={(e) => setUsernameOrEmail(e.target.value)}
-                        autoComplete="username"
-                        placeholder="Username or Email"
-                        required
-                        className="ag-input"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Password */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <Lock className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-password"
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        autoComplete="current-password"
-                        placeholder="Password"
-                        required
-                        className="ag-input ag-input--password"
-                      />
-                      <button
-                        type="button"
-                        className="ag-eye-btn"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                      >
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Forgot Password Link */}
-                  <div className="ag-options-row" style={{ justifyContent: "flex-end" }}>
-                    <button
-                      type="button"
-                      className="ag-link cursor-pointer border-none bg-transparent p-0 text-blue-600 hover:text-blue-700"
-                      onClick={handleStartForgotPassword}
-                    >
-                      Forgot Password?
-                    </button>
-                  </div>
-                </>
-              ) : (
-                /* ────── SIGNUP FIELDS ────── */
-                <>
-                  {/* Full Name */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <User className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-fullname"
-                        type="text"
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        autoComplete="name"
-                        placeholder="Full Name"
-                        required
-                        className="ag-input"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Email Address */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <Mail className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-signup-email"
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        autoComplete="email"
-                        placeholder="Email Address"
-                        required
-                        className="ag-input"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Password */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <Lock className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-signup-password"
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Create Strong Password"
-                        required
-                        className="ag-input ag-input--password"
-                      />
-                      <button
-                        type="button"
-                        className="ag-eye-btn"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? "Hide password" : "Show password"}
-                      >
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                    {/* Live Password Strength Meter */}
-                    <PasswordStrengthMeter password={password} />
-                  </div>
-
-                  {/* Confirm Password */}
-                  <div className="ag-field">
-                    <div className="ag-input-wrap">
-                      <Lock className="ag-input-icon" size={18} aria-hidden />
-                      <input
-                        id="ag-confirm-password"
-                        type={showConfirmPassword ? "text" : "password"}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        autoComplete="new-password"
-                        placeholder="Confirm Password"
-                        required
-                        className="ag-input ag-input--password"
-                      />
-                      <button
-                        type="button"
-                        className="ag-eye-btn"
-                        onClick={() => setShowConfirmPassword((prev) => !prev)}
-                        aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                      >
-                        {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* Error Message Display */}
-              {error && (
-                <div className="ag-error" role="alert">
-                  {error}
+          {/* ── Top Header & Brand ── */}
+          <div>
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 flex items-center justify-center shadow-md shadow-blue-500/20 text-white">
+                  <ShieldCheck size={22} strokeWidth={2.4} />
                 </div>
-              )}
-
-              {/* Primary Action Button */}
-              <button
-                id="ag-submit-btn"
-                type="submit"
-                disabled={submitting}
-                className="ag-btn-primary"
-              >
-                {submitting ? (
-                  <>
-                    <span className="ag-spinner" aria-hidden />
-                    <span>{mode === "login" ? "Logging in..." : "Creating Account..."}</span>
-                  </>
-                ) : (
-                  <span>{mode === "login" ? "Login" : "Create Account"}</span>
-                )}
-              </button>
-
-              {/* Divider */}
-              <div className="ag-divider" aria-hidden>
-                <span className="ag-divider-line" />
-                <span className="ag-divider-text">OR</span>
-                <span className="ag-divider-line" />
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-base tracking-tight text-slate-900">AppShield</span>
+                    <span className="text-[10px] font-mono font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200/60">
+                      AI
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 font-mono uppercase tracking-wider">Threat Defense Platform</p>
+                </div>
               </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/70">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>SOC Active</span>
+              </div>
+            </div>
 
-              {/* Social Login Button */}
-              <a href={googleOAuthUrl} className="ag-btn-google">
-                <GoogleIcon />
-                <span>Continue with Google</span>
-              </a>
+            {/* ── Segmented Sign In / Create Account Controller ── */}
+            {(mode === "login" || mode === "signup") && (
+              <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100/90 border border-slate-200/70 mb-5">
+                <button
+                  id="tab-sign-in"
+                  type="button"
+                  onClick={() => toggleMode("login")}
+                  className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                    mode === "login"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  id="tab-sign-up"
+                  type="button"
+                  onClick={() => toggleMode("signup")}
+                  className={`py-2 text-xs font-semibold rounded-lg transition-all ${
+                    mode === "signup"
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-500 hover:text-slate-900"
+                  }`}
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
 
-              {/* Mode Switch Footer */}
-              <div className="ag-footer">
+            {/* ── Section Title ── */}
+            <div className="mb-5">
+              <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+                {mode === "login"
+                  ? "Welcome back"
+                  : mode === "signup"
+                  ? "Create your account"
+                  : sectionMeta.title}
+              </h2>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                {mode === "login"
+                  ? "Enter your credentials to access your security workspace."
+                  : mode === "signup"
+                  ? "Register credentials to start auditing Android mobile applications."
+                  : sectionMeta.subtitle}
+              </p>
+            </div>
+          </div>
+
+          {/* ── Form Body ── */}
+          <div className="my-auto py-1">
+            {mode === "login" || mode === "signup" ? (
+              <form onSubmit={handleSubmit} noValidate className="space-y-4">
                 {mode === "login" ? (
-                  <>
-                    Don't have an account?{" "}
-                    <button
-                      type="button"
-                      className="ag-switch-btn"
-                      onClick={() => toggleMode("signup")}
-                    >
-                      Sign Up
-                    </button>
-                  </>
+                  /* ────── LOGIN FIELDS ────── */
+                  <div className="space-y-3.5">
+                    {/* Username or Email */}
+                    <div>
+                      <label htmlFor="ag-username-or-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Username or Email
+                      </label>
+                      <div className="relative">
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-username-or-email"
+                          type="text"
+                          value={usernameOrEmail}
+                          onChange={(e) => setUsernameOrEmail(e.target.value)}
+                          autoComplete="username"
+                          placeholder="admin or user@appshield.ai"
+                          required
+                          className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Password */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label htmlFor="ag-password" className="text-xs font-semibold text-slate-700">
+                          Password
+                        </label>
+                        <button
+                          type="button"
+                          className="text-[11px] font-medium text-blue-600 hover:text-blue-700 transition-colors"
+                          onClick={handleStartForgotPassword}
+                        >
+                          Forgot password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-password"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          autoComplete="current-password"
+                          placeholder="Enter your password"
+                          required
+                          className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                        <button
+                          type="button"
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 ) : (
-                  <>
-                    Already have an account?{" "}
-                    <button
-                      type="button"
-                      className="ag-switch-btn"
-                      onClick={() => toggleMode("login")}
-                    >
-                      Login
-                    </button>
-                  </>
+                  /* ────── SIGNUP FIELDS ────── */
+                  <div className="space-y-3.5">
+                    {/* Full Name */}
+                    <div>
+                      <label htmlFor="ag-fullname" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Full Name
+                      </label>
+                      <div className="relative">
+                        <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-fullname"
+                          type="text"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          autoComplete="name"
+                          placeholder="Jane Analyst"
+                          required
+                          className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Email Address */}
+                    <div>
+                      <label htmlFor="ag-signup-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Work Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-signup-email"
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          autoComplete="email"
+                          placeholder="analyst@enterprise.com"
+                          required
+                          className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Password */}
+                    <div>
+                      <label htmlFor="ag-signup-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-signup-password"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Create strong password"
+                          required
+                          className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                        <button
+                          type="button"
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                      {/* Clean 1-line micro-indicator without big boxes */}
+                      <PasswordMicroIndicator password={password} />
+                    </div>
+
+                    {/* Confirm Password */}
+                    <div>
+                      <label htmlFor="ag-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Confirm Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                        <input
+                          id="ag-confirm-password"
+                          type={showConfirmPassword ? "text" : "password"}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Confirm password"
+                          required
+                          className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                        />
+                        <button
+                          type="button"
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                          onClick={() => setShowConfirmPassword((prev) => !prev)}
+                          aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                        >
+                          {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </div>
-            </form>
-          ) : mode === "forgot_email" ? (
-            /* ────── FORGOT PASSWORD: STEP 1 (EMAIL) ────── */
-            <form className="ag-form" onSubmit={handleSendOtp} noValidate>
-              <div className="ag-field">
-                <div className="ag-input-wrap">
-                  <Mail className="ag-input-icon" size={18} aria-hidden />
-                  <input
-                    id="ag-forgot-email"
-                    type="email"
-                    value={forgotEmail}
-                    onChange={(e) => setForgotEmail(e.target.value)}
-                    autoComplete="email"
-                    placeholder="Enter your registered email"
-                    required
-                    autoFocus
-                    className="ag-input"
-                  />
-                </div>
-              </div>
 
-              {error && (
-                <div className="ag-error" role="alert">
-                  {error}
-                </div>
-              )}
-
-              <button
-                id="ag-send-otp-btn"
-                type="submit"
-                disabled={submitting || !forgotEmail.trim()}
-                className="ag-btn-primary"
-              >
-                {submitting ? (
-                  <>
-                    <span className="ag-spinner" aria-hidden />
-                    <span>Sending 6-Digit OTP...</span>
-                  </>
-                ) : (
-                  <span>Send Verification OTP</span>
+                {/* Error Message Display */}
+                {error && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-800 text-xs font-medium flex items-start gap-2 shadow-2xs" role="alert">
+                    <div className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 mt-1.5" />
+                    <span className="leading-snug">{error}</span>
+                  </div>
                 )}
-              </button>
 
-              <div className="ag-footer">
+                {/* Primary Action Button */}
                 <button
-                  type="button"
-                  className="ag-switch-btn flex items-center justify-center gap-1.5 mx-auto"
-                  onClick={() => toggleMode("login")}
+                  id="ag-submit-btn"
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-md shadow-blue-500/25 active:scale-[0.99] disabled:opacity-60 transition-all flex items-center justify-center gap-2 cursor-pointer mt-1"
                 >
-                  <ArrowLeft size={13} /> Back to Login
+                  {submitting ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>{mode === "login" ? "Authenticating..." : "Creating Account..."}</span>
+                    </>
+                  ) : (
+                    <span>{mode === "login" ? "Sign In" : "Create Security Account"}</span>
+                  )}
                 </button>
-              </div>
-            </form>
-          ) : mode === "forgot_otp" ? (
-            /* ────── FORGOT PASSWORD: STEP 2 (OTP & NEW PASSWORD) ────── */
-            <form className="ag-form" onSubmit={handleResetPasswordWithOtp} noValidate>
-              {/* Inbox delivery notice */}
-              <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200/70 text-blue-950 text-xs flex items-start gap-2.5 mb-2 shadow-2xs">
-                <Mail size={16} className="text-blue-600 shrink-0 mt-0.5" />
-                <div className="leading-snug">
-                  <span>A 6-digit verification code has been dispatched to <strong>{forgotEmail}</strong>.</span>
-                  <p className="text-[11px] text-blue-700/80 mt-0.5">Please check your email inbox and spam/junk folder.</p>
-                </div>
-              </div>
 
-              {/* 6-Digit OTP Field */}
-              <div className="ag-field">
-                <div className="ag-input-wrap">
-                  <KeyRound className="ag-input-icon" size={18} aria-hidden />
-                  <input
-                    id="ag-otp-code"
-                    type="text"
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
-                    placeholder="Enter 6-digit OTP code"
-                    required
-                    autoFocus
-                    className="ag-input font-mono tracking-widest text-center text-sm font-bold"
-                  />
+                {/* Divider */}
+                <div className="relative my-3.5">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-slate-200/80" />
+                  </div>
+                  <div className="relative flex justify-center text-[10px] uppercase font-mono font-medium">
+                    <span className="bg-white px-2 text-slate-400">or continue with</span>
+                  </div>
                 </div>
-              </div>
 
-              {/* New Password */}
-              <div className="ag-field">
-                <div className="ag-input-wrap">
-                  <Lock className="ag-input-icon" size={18} aria-hidden />
-                  <input
-                    id="ag-new-password"
-                    type={showNewPassword ? "text" : "password"}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New Strong Password (min 8 chars)"
-                    required
-                    className="ag-input ag-input--password"
-                  />
+                {/* Social Google Login Button */}
+                <a
+                  href={googleOAuthUrl}
+                  className="w-full h-11 rounded-xl border border-slate-200/90 hover:border-slate-300 bg-white hover:bg-slate-50/80 text-slate-700 text-xs font-semibold flex items-center justify-center gap-2.5 shadow-2xs transition-all"
+                >
+                  <GoogleIcon />
+                  <span>Continue with Google</span>
+                </a>
+              </form>
+            ) : mode === "forgot_email" ? (
+              /* ────── FORGOT PASSWORD: STEP 1 (EMAIL) ────── */
+              <form onSubmit={handleSendOtp} noValidate className="space-y-4">
+                <div>
+                  <label htmlFor="ag-forgot-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Account Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                    <input
+                      id="ag-forgot-email"
+                      type="email"
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
+                      autoComplete="email"
+                      placeholder="Enter your registered email"
+                      required
+                      autoFocus
+                      className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-800 text-xs font-medium flex items-start gap-2 shadow-2xs" role="alert">
+                    <div className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 mt-1.5" />
+                    <span className="leading-snug">{error}</span>
+                  </div>
+                )}
+
+                <button
+                  id="ag-send-otp-btn"
+                  type="submit"
+                  disabled={submitting || !forgotEmail.trim()}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-md shadow-blue-500/25 active:scale-[0.99] disabled:opacity-60 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {submitting ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Sending 6-Digit OTP...</span>
+                    </>
+                  ) : (
+                    <span>Send Verification Code</span>
+                  )}
+                </button>
+
+                <div className="pt-2 text-center">
                   <button
                     type="button"
-                    className="ag-eye-btn"
-                    onClick={() => setShowNewPassword((prev) => !prev)}
-                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
+                    onClick={() => toggleMode("login")}
                   >
-                    {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    <ArrowLeft size={13} /> Back to Sign In
                   </button>
                 </div>
-                {/* Live Password Strength Meter */}
-                <PasswordStrengthMeter password={newPassword} />
-              </div>
+              </form>
+            ) : mode === "forgot_otp" ? (
+              /* ────── FORGOT PASSWORD: STEP 2 (OTP & NEW PASSWORD) ────── */
+              <form onSubmit={handleResetPasswordWithOtp} noValidate className="space-y-4">
+                {/* Notice pill */}
+                <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200/70 text-blue-950 text-xs flex items-start gap-2.5 shadow-2xs">
+                  <Mail size={16} className="text-blue-600 shrink-0 mt-0.5" />
+                  <div className="leading-snug">
+                    <span>A 6-digit code has been dispatched to <strong>{forgotEmail}</strong>.</span>
+                    <p className="text-[11px] text-blue-700/80 mt-0.5">Please check your inbox or spam folder.</p>
+                  </div>
+                </div>
 
-              {/* Confirm New Password */}
-              <div className="ag-field">
-                <div className="ag-input-wrap">
-                  <Lock className="ag-input-icon" size={18} aria-hidden />
-                  <input
-                    id="ag-confirm-new-password"
-                    type={showConfirmNewPassword ? "text" : "password"}
-                    value={confirmNewPassword}
-                    onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    placeholder="Confirm New Password"
-                    required
-                    className="ag-input ag-input--password"
-                  />
+                {/* 6-Digit OTP Field */}
+                <div>
+                  <label htmlFor="ag-otp-code" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    6-Digit Verification Code
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                    <input
+                      id="ag-otp-code"
+                      type="text"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                      placeholder="000000"
+                      required
+                      autoFocus
+                      className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-center font-mono tracking-widest text-base font-bold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                    />
+                  </div>
+                </div>
+
+                {/* New Password */}
+                <div>
+                  <label htmlFor="ag-new-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                    <input
+                      id="ag-new-password"
+                      type={showNewPassword ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Enter new strong password"
+                      required
+                      className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                    />
+                    <button
+                      type="button"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      aria-label={showNewPassword ? "Hide password" : "Show password"}
+                    >
+                      {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                  <PasswordMicroIndicator password={newPassword} />
+                </div>
+
+                {/* Confirm New Password */}
+                <div>
+                  <label htmlFor="ag-confirm-new-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={17} />
+                    <input
+                      id="ag-confirm-new-password"
+                      type={showConfirmNewPassword ? "text" : "password"}
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Confirm new password"
+                      required
+                      className="w-full h-11 pl-10 pr-10 rounded-xl border border-slate-200/90 bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-500/10 transition-all shadow-2xs"
+                    />
+                    <button
+                      type="button"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                      onClick={() => setShowConfirmNewPassword((prev) => !prev)}
+                      aria-label={showConfirmNewPassword ? "Hide confirm password" : "Show confirm password"}
+                    >
+                      {showConfirmNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Resend Link */}
+                <div className="flex items-center justify-between text-xs pt-0.5">
+                  <span className="text-[11px] text-slate-400 font-mono">Code expires in 10 mins</span>
                   <button
                     type="button"
-                    className="ag-eye-btn"
-                    onClick={() => setShowConfirmNewPassword((prev) => !prev)}
-                    aria-label={showConfirmNewPassword ? "Hide confirm password" : "Show confirm password"}
+                    disabled={resendCooldown > 0 || submitting}
+                    onClick={handleSendOtp}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 disabled:opacity-40 cursor-pointer"
                   >
-                    {showConfirmNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend Code"}
                   </button>
                 </div>
-              </div>
 
-              {/* Resend OTP Link */}
-              <div className="ag-options-row" style={{ justifyContent: "space-between" }}>
-                <span className="text-[10px] text-slate-400 font-mono">Code expires in 10 mins</span>
-                <button
-                  type="button"
-                  disabled={resendCooldown > 0 || submitting}
-                  onClick={handleSendOtp}
-                  className="ag-link disabled:opacity-40 cursor-pointer text-[11px]"
-                >
-                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend OTP"}
-                </button>
-              </div>
-
-              {error && (
-                <div className="ag-error" role="alert">
-                  {error}
-                </div>
-              )}
-              {infoMessage && (
-                <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] leading-tight">
-                  {infoMessage}
-                </div>
-              )}
-
-              {/* Submit Reset Button */}
-              <button
-                id="ag-reset-submit-btn"
-                type="submit"
-                disabled={submitting || otpCode.length < 6 || !evaluatePasswordStrength(newPassword).isStrong}
-                className="ag-btn-primary"
-              >
-                {submitting ? (
-                  <>
-                    <span className="ag-spinner" aria-hidden />
-                    <span>Updating Password...</span>
-                  </>
-                ) : (
-                  <span>Reset Password</span>
+                {error && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-800 text-xs font-medium flex items-start gap-2 shadow-2xs" role="alert">
+                    <div className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 mt-1.5" />
+                    <span className="leading-snug">{error}</span>
+                  </div>
                 )}
-              </button>
+                {infoMessage && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-tight">
+                    {infoMessage}
+                  </div>
+                )}
 
-              <div className="ag-footer">
+                {/* Submit Reset Button */}
                 <button
-                  type="button"
-                  className="ag-switch-btn flex items-center justify-center gap-1.5 mx-auto"
-                  onClick={() => toggleMode("login")}
+                  id="ag-reset-submit-btn"
+                  type="submit"
+                  disabled={submitting || otpCode.length < 6 || !evaluatePasswordStrength(newPassword).isStrong}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-md shadow-blue-500/25 active:scale-[0.99] disabled:opacity-60 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <ArrowLeft size={13} /> Back to Login
+                  {submitting ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Updating Password...</span>
+                    </>
+                  ) : (
+                    <span>Reset Password</span>
+                  )}
+                </button>
+
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
+                    onClick={() => toggleMode("login")}
+                  >
+                    <ArrowLeft size={13} /> Back to Sign In
+                  </button>
+                </div>
+              </form>
+            ) : (
+              /* ────── FORGOT PASSWORD: STEP 3 (SUCCESS) ────── */
+              <div className="space-y-4 py-4 text-center">
+                <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-sm">
+                  <CheckCircle2 size={26} />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-bold text-slate-900">Password Updated</h3>
+                  <p className="text-xs text-slate-500 leading-relaxed font-sans max-w-[320px] mx-auto">
+                    The credentials for <strong className="text-slate-800">{forgotEmail}</strong> have been securely updated. You can now sign in with your new password.
+                  </p>
+                </div>
+                <button
+                  id="ag-success-login-btn"
+                  type="button"
+                  onClick={() => {
+                    setUsernameOrEmail(forgotEmail);
+                    setPassword("");
+                    toggleMode("login");
+                  }}
+                  className="w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-md shadow-blue-500/25 active:scale-[0.99] transition-all"
+                >
+                  Sign In with New Password
                 </button>
               </div>
-            </form>
-          ) : (
-            /* ────── FORGOT PASSWORD: STEP 3 (SUCCESS) ────── */
-            <div className="space-y-4 py-3">
-              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto shadow-sm">
-                <CheckCircle2 size={28} />
-              </div>
-              <div className="text-center space-y-1">
-                <h3 className="text-sm font-bold text-slate-900">Security Credentials Updated</h3>
-                <p className="text-xs text-slate-500 leading-relaxed font-sans">
-                  The password for <strong className="text-slate-800">{forgotEmail}</strong> has been successfully updated. You can now log in with your new password.
-                </p>
-              </div>
-              <button
-                id="ag-success-login-btn"
-                type="button"
-                onClick={() => {
-                  setUsernameOrEmail(forgotEmail);
-                  setPassword("");
-                  toggleMode("login");
-                }}
-                className="ag-btn-primary w-full"
-              >
-                Sign In with New Password
-              </button>
-            </div>
-          )}
+            )}
+          </div>
+
+          {/* ── Enterprise Security Assurance Footer ── */}
+          <div className="pt-4 border-t border-slate-100 flex items-center justify-center gap-2 text-[11px] text-slate-400 font-sans">
+            <Shield size={12} className="text-slate-400" />
+            <span>Enterprise 256-bit TLS · Zero-Knowledge Security</span>
+          </div>
         </div>
       </div>
     </main>

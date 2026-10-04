@@ -304,26 +304,22 @@ code, kbd, samp, pre, .font-mono {
   padding: 0;
 }
 
-/* Full-Height Right Panel Auth Card with Clay Depth */
+/* Full-Height Right Panel Auth Card - Enterprise Grade */
 .ag-card {
   width: 100%;
-  max-width: 470px;
+  max-width: 480px;
   height: 100vh;
-  background: rgba(245, 248, 253, 0.94);
-  backdrop-filter: blur(28px) saturate(190%);
-  -webkit-backdrop-filter: blur(28px) saturate(190%);
-  border-left: 2px solid rgba(255, 255, 255, 0.9);
-  border-top-left-radius: 36px;
-  border-bottom-left-radius: 36px;
-  padding: 2.25rem 2.75rem;
-  box-shadow: 
-    -20px 0 60px rgba(15, 23, 42, 0.15), 
-    inset 3px 3px 8px rgba(255, 255, 255, 0.9),
-    inset -3px -3px 8px rgba(163, 177, 198, 0.2);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border-left: 1px solid rgba(226, 232, 240, 0.9);
+  padding: 2.5rem 2.5rem;
+  box-shadow: -20px 0 60px rgba(15, 23, 42, 0.08);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: space-between;
+  overflow-y: auto;
 }
 
 @media (max-width: 1023px) {
