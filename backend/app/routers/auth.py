@@ -817,58 +817,109 @@ async def send_forgot_password_otp(req: ForgotPasswordRequest) -> dict:
     except Exception as exc:
         logger.warning(f"Failed to persist OTP to MongoDB: {exc}")
 
-    # Dispatch via SMTP if configured
-    smtp_sent = False
-    try:
-        import os
-        import smtplib
-        from email.mime.text import MIMEText
-        from email.mime.multipart import MIMEMultipart
+    # Dispatch email via SMTP
+    sent, error_msg = send_email_otp(clean_email, otp_code)
+    if not sent:
+        logger.warning(f"SMTP delivery failed for {clean_email}: {error_msg}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to send verification email: {error_msg}. Please configure SMTP settings in the server environment.",
+        )
 
-        smtp_host = os.getenv("SMTP_HOST")
-        smtp_port = int(os.getenv("SMTP_PORT", "587"))
-        smtp_user = os.getenv("SMTP_USER")
-        smtp_pass = os.getenv("SMTP_PASSWORD")
-
-        if smtp_host and smtp_user and smtp_pass:
-            msg = MIMEMultipart("alternative")
-            msg["Subject"] = f"AppShield AI — Your Password Reset Code: {otp_code}"
-            msg["From"] = smtp_user
-            msg["To"] = clean_email
-
-            text_content = f"Your AppShield AI password reset code is: {otp_code}\nThis code expires in 10 minutes.\nIf you did not request this, please ignore."
-            html_content = f"""
-            <div style="font-family: sans-serif; max-width: 500px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-                <h2 style="color: #1e3a8a; margin-top: 0;">AppShield AI Security</h2>
-                <p style="color: #475569; font-size: 14px;">You requested a password reset for your account (<strong>{clean_email}</strong>).</p>
-                <div style="background-color: #f1f5f9; padding: 16px; text-align: center; border-radius: 8px; margin: 20px 0;">
-                    <span style="font-family: monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #2563eb;">{otp_code}</span>
-                </div>
-                <p style="color: #64748b; font-size: 12px;">This one-time passcode is valid for 10 minutes. Never share this code with anyone.</p>
-            </div>
-            """
-            msg.attach(MIMEText(text_content, "plain"))
-            msg.attach(MIMEText(html_content, "html"))
-
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=5) as server:
-                server.starttls()
-                server.login(smtp_user, smtp_pass)
-                server.send_message(msg)
-            smtp_sent = True
-            logger.info(f"Sent password reset email via SMTP to {clean_email}")
-    except Exception as exc:
-        logger.info(f"SMTP delivery skipped or failed ({exc}). OTP is logged to console and returned for testing.")
-
-    logger.info(f"🔑 [AUTH OTP] Password Reset Verification Code for {clean_email}: {otp_code}")
+    logger.info(f"Successfully sent password reset email to {clean_email}")
 
     return {
         "status": "ok",
-        "message": f"A 6-digit verification code has been sent to {clean_email}.",
+        "message": f"A 6-digit verification code has been sent to {clean_email}. Please check your inbox and spam folder.",
         "email": clean_email,
         "expires_in_minutes": 10,
-        "preview_otp": otp_code,
-        "smtp_sent": smtp_sent,
     }
+
+
+def send_email_otp(recipient_email: str, otp_code: str) -> tuple[bool, str]:
+    """
+    Sends a 6-digit OTP verification code to the recipient's email address via SMTP.
+    Supports both SSL (port 465) and STARTTLS (port 587/25).
+    """
+    try:
+        from dotenv import dotenv_values
+        env_path = Path(__file__).resolve().parent.parent.parent / ".env"
+        env_vals = dotenv_values(env_path) if env_path.exists() else {}
+    except Exception:
+        env_vals = {}
+
+    smtp_host = env_vals.get("SMTP_HOST") or settings.SMTP_HOST or os.getenv("SMTP_HOST") or "smtp.gmail.com"
+    smtp_port = int(env_vals.get("SMTP_PORT") or settings.SMTP_PORT or os.getenv("SMTP_PORT", "587"))
+    smtp_user = env_vals.get("SMTP_USER") or settings.SMTP_USER or os.getenv("SMTP_USER")
+    smtp_pass = env_vals.get("SMTP_PASSWORD") or settings.SMTP_PASSWORD or os.getenv("SMTP_PASSWORD")
+    sender_email = env_vals.get("SMTP_FROM_EMAIL") or settings.SMTP_FROM_EMAIL or os.getenv("SMTP_FROM_EMAIL") or smtp_user or "noreply@appshield.ai"
+
+    if not smtp_host or not smtp_user or not smtp_pass:
+        return False, "SMTP credentials are not configured in the server environment (backend/.env)"
+
+    import smtplib
+    from email.mime.text import MIMEText
+    from email.mime.multipart import MIMEMultipart
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = f"AppShield AI — Your Password Reset Code: {otp_code}"
+    msg["From"] = f"AppShield AI Security <{sender_email}>"
+    msg["To"] = recipient_email
+
+    text_content = (
+        f"AppShield AI Security Verification\n\n"
+        f"Your 6-digit password reset code is: {otp_code}\n\n"
+        f"This one-time passcode is valid for 10 minutes.\n"
+        f"If you did not request this password reset, please secure your account immediately.\n\n"
+        f"— The AppShield AI Threat Team"
+    )
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>AppShield AI Password Reset</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 32px 16px;">
+  <div style="max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 36px 32px; box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
+    <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 24px;">
+      <h2 style="margin: 0; font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px;">AppShield <span style="background: #eff6ff; color: #2563eb; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-family: monospace;">AI</span></h2>
+    </div>
+    <h1 style="font-size: 18px; font-weight: 700; color: #1e293b; margin: 0 0 12px 0;">Password Reset Verification</h1>
+    <p style="font-size: 14px; line-height: 1.6; color: #475569; margin: 0 0 24px 0;">
+      We received a request to reset the password for your account associated with <strong>{recipient_email}</strong>.
+    </p>
+    <div style="background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; text-align: center; margin: 24px 0;">
+      <span style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 1.5px; color: #64748b; display: block; margin-bottom: 8px;">Your 6-Digit Passcode</span>
+      <span style="font-family: monospace, Consolas, Courier; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #2563eb; display: inline-block;">{otp_code}</span>
+    </div>
+    <p style="font-size: 13px; line-height: 1.5; color: #64748b; margin: 0 0 16px 0;">
+      ⏱️ This code will expire in <strong>10 minutes</strong>. For your security, never share this code with anyone.
+    </p>
+    <p style="font-size: 12px; line-height: 1.5; color: #94a3b8; margin: 24px 0 0 0; border-top: 1px solid #f1f5f9; padding-top: 16px;">
+      If you did not request a password reset, you can safely ignore this email.
+    </p>
+  </div>
+</body>
+</html>
+"""
+    msg.attach(MIMEText(text_content, "plain"))
+    msg.attach(MIMEText(html_content, "html"))
+
+    try:
+        if smtp_port == 465:
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10) as server:
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+                server.starttls()
+                server.login(smtp_user, smtp_pass)
+                server.send_message(msg)
+        logger.info(f"Successfully dispatched OTP email via SMTP ({smtp_host}) to {recipient_email}")
+        return True, "Email sent successfully."
+    except Exception as exc:
+        logger.error(f"Failed to send email via SMTP ({smtp_host}:{smtp_port}): {exc}", exc_info=True)
+        return False, str(exc)
 
 
 @router.post("/forgot-password/verify-otp")

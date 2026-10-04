@@ -69,7 +69,6 @@ export default function LoginPage() {
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
   const [resetToken, setResetToken] = useState<string | null>(null);
-  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
@@ -181,7 +180,6 @@ export default function LoginPage() {
     setOtpCode("");
     setNewPassword("");
     setConfirmNewPassword("");
-    setPreviewOtp(null);
     if (usernameOrEmail.includes("@")) {
       setForgotEmail(usernameOrEmail.trim());
     }
@@ -202,10 +200,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const res = await api.forgotPasswordSendOtp(clean);
-      if (res?.preview_otp) {
-        setPreviewOtp(res.preview_otp);
-      }
-      setInfoMessage(res?.message || `A 6-digit verification code has been sent to ${clean}.`);
+      setInfoMessage(res?.message || `A 6-digit verification code has been dispatched to ${clean}.`);
       setMode("forgot_otp");
       setResendCooldown(60);
     } catch (err: any) {
@@ -579,24 +574,14 @@ export default function LoginPage() {
           ) : mode === "forgot_otp" ? (
             /* ────── FORGOT PASSWORD: STEP 2 (OTP & NEW PASSWORD) ────── */
             <form className="ag-form" onSubmit={handleResetPasswordWithOtp} noValidate>
-              {/* Preview OTP helper in dev/test */}
-              {previewOtp && (
-                <div className="p-2.5 rounded-xl bg-blue-50/90 border border-blue-200/80 text-blue-900 text-xs flex items-center justify-between shadow-2xs">
-                  <div className="flex items-center gap-1.5">
-                    <KeyRound size={14} className="text-blue-600 shrink-0" />
-                    <span className="font-mono text-[11px]">
-                      Test OTP: <strong className="tracking-widest text-blue-700 font-bold">{previewOtp}</strong>
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setOtpCode(previewOtp)}
-                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 underline cursor-pointer"
-                  >
-                    Auto-Fill
-                  </button>
+              {/* Inbox delivery notice */}
+              <div className="p-3 rounded-xl bg-blue-50/80 border border-blue-200/70 text-blue-950 text-xs flex items-start gap-2.5 mb-2 shadow-2xs">
+                <Mail size={16} className="text-blue-600 shrink-0 mt-0.5" />
+                <div className="leading-snug">
+                  <span>A 6-digit verification code has been dispatched to <strong>{forgotEmail}</strong>.</span>
+                  <p className="text-[11px] text-blue-700/80 mt-0.5">Please check your email inbox and spam/junk folder.</p>
                 </div>
-              )}
+              </div>
 
               {/* 6-Digit OTP Field */}
               <div className="ag-field">
