@@ -312,8 +312,15 @@ export default function Sidebar() {
               <img
                 src={adminAvatar}
                 alt={adminName}
+                referrerPolicy="no-referrer"
                 className="w-8 h-8 rounded-lg object-cover border border-slate-200 shadow-2xs"
-                onError={() => setAvatarError(true)}
+                onError={(e) => {
+                  if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
+                    e.currentTarget.src = "/avatars/dhanushbs47.png";
+                    return;
+                  }
+                  setAvatarError(true);
+                }}
               />
             ) : (
               <div

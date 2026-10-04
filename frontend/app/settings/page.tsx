@@ -423,8 +423,15 @@ export default function SettingsPage() {
                       <img
                         src={adminAvatar}
                         alt={adminName}
+                        referrerPolicy="no-referrer"
                         className="w-14 h-14 rounded-full object-cover border-2 border-white shadow-sm ring-1 ring-slate-200"
-                        onError={() => setAvatarError(true)}
+                        onError={(e) => {
+                          if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
+                            e.currentTarget.src = "/avatars/dhanushbs47.png";
+                            return;
+                          }
+                          setAvatarError(true);
+                        }}
                       />
                     ) : (
                       <div className="w-14 h-14 rounded-full bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center shadow-2xs">

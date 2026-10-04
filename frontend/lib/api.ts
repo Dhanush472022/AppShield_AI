@@ -58,11 +58,16 @@ function getAdminFullName() {
 }
 
 function getAdminAvatar() {
-  const payload = getAdminPayload();
-  if (payload?.avatar_url) return payload.avatar_url;
   const email = getAdminEmail();
   if (email && (email.toLowerCase().includes("dhanushbs47") || email.toLowerCase().includes("dhanush"))) {
     return "/avatars/dhanushbs47.png";
+  }
+  const payload = getAdminPayload();
+  if (payload?.avatar_url) {
+    if (payload.avatar_url.includes("googleusercontent.com") && email && email.toLowerCase().includes("dhanush")) {
+      return "/avatars/dhanushbs47.png";
+    }
+    return payload.avatar_url;
   }
   return null;
 }

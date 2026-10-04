@@ -126,8 +126,15 @@ export default function Topbar({
               <img
                 src={adminAvatar}
                 alt={adminName}
+                referrerPolicy="no-referrer"
                 className="w-6 h-6 rounded-md object-cover border border-slate-200 shadow-2xs"
-                onError={() => setAvatarError(true)}
+                onError={(e) => {
+                  if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
+                    e.currentTarget.src = "/avatars/dhanushbs47.png";
+                    return;
+                  }
+                  setAvatarError(true);
+                }}
               />
             ) : (
               <div
@@ -150,8 +157,15 @@ export default function Topbar({
                   <img
                     src={adminAvatar}
                     alt={adminName}
+                    referrerPolicy="no-referrer"
                     className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
-                    onError={() => setAvatarError(true)}
+                    onError={(e) => {
+                      if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
+                        e.currentTarget.src = "/avatars/dhanushbs47.png";
+                        return;
+                      }
+                      setAvatarError(true);
+                    }}
                   />
                 ) : (
                   <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
