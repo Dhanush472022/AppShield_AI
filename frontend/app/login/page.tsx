@@ -154,24 +154,26 @@ export default function LoginPage() {
           {/* ── AppShield AI Brand Header ── */}
           <div className="ag-header">
             <div className="ag-logo-wrapper">
-              <AppShieldLogo size={46} />
+              <AppShieldLogo size={44} />
             </div>
-            <h1 className="ag-brand-name">
-              <span className="ag-brand-andro">AppShield </span>
-              <span className="ag-brand-guard">AI</span>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 flex items-center gap-1.5 justify-center">
+              <span>AppShield</span>
+              <span className="text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200/60">
+                AI
+              </span>
             </h1>
-            <p className="ag-brand-tagline">{APP_TAGLINE}</p>
+            <p className="text-[10px] font-mono text-slate-400 uppercase tracking-wider mt-1">{APP_TAGLINE}</p>
           </div>
 
           {/* ── Section Title ── */}
           <div className="ag-section">
-            <h2 className="ag-title">
-              {mode === "login" ? "Welcome Back" : "Create Your Account"}
+            <h2 className="text-base font-bold text-slate-900 tracking-tight">
+              {mode === "login" ? "Welcome Back" : "Create Security Account"}
             </h2>
-            <p className="ag-subtitle">
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed font-sans">
               {mode === "login"
-                ? `Sign in to continue to your ${APP_NAME} account`
-                : `Sign up to get started with ${APP_NAME}`}
+                ? `Sign in to access your forensic threat dossiers`
+                : `Register credentials to audit Android packages`}
             </p>
           </div>
 

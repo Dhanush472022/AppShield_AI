@@ -184,7 +184,7 @@ export default function Sidebar() {
               <div className="leading-tight truncate">
                 <div className="flex items-center gap-1.5">
                   <span className="text-slate-900 font-bold text-sm tracking-tight">AppShield</span>
-                  <span className="text-[10px] font-mono font-semibold bg-blue-50 text-blue-700 px-1 py-0.2 rounded border border-blue-200/60">
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded border border-blue-200/60">
                     AI
                   </span>
                 </div>
@@ -324,7 +324,7 @@ export default function Sidebar() {
               />
             ) : (
               <div
-                className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs"
+                className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0 shadow-2xs"
                 suppressHydrationWarning
               >
                 {initials}

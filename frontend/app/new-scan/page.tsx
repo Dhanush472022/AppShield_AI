@@ -252,10 +252,10 @@ export default function NewScanPage() {
             {/* Input Form Body */}
             <form onSubmit={handleScan} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-900 mb-1">
+                <label className="block text-xs font-bold text-slate-900 tracking-tight mb-1">
                   {activeTab.inputLabel}
                 </label>
-                <p className="text-[11px] text-slate-500 mb-2.5">
+                <p className="text-xs text-slate-500 leading-relaxed mb-2.5 font-sans">
                   {activeTab.inputHelp}
                 </p>
 
@@ -438,7 +438,7 @@ export default function NewScanPage() {
 
               {/* Active Analyzers Matrix */}
               <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-6 space-y-2">
-                <span className="block text-xs font-semibold text-slate-700 mb-2">
+                <span className="block text-xs font-bold uppercase font-mono tracking-wider text-slate-900 mb-2">
                   Active Security Modules
                 </span>
                 {[

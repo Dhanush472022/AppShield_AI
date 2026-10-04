@@ -925,7 +925,7 @@ function DashboardContent() {
                           <h1 className="text-base font-bold text-slate-900 tracking-tight">
                             {activeScan.app_name || activeScan.package_name}
                           </h1>
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${riskBadgeClass}`}>
+                          <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${riskBadgeClass}`}>
                             {riskTitle}
                           </span>
                         </div>
@@ -936,7 +936,7 @@ function DashboardContent() {
                             <button
                               type="button"
                               onClick={() => handleCopyHash(activeScan.sha256!)}
-                              className="text-slate-400 hover:text-slate-700 transition-colors"
+                              className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
                               title="Copy SHA-256 fingerprint"
                             >
                               <Copy size={11} />
@@ -945,10 +945,10 @@ function DashboardContent() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <span className="text-[11px] text-slate-600 font-medium bg-slate-100 px-2 py-0.5 rounded">
+                          <span className="text-[11px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200/60">
                             {activeScan.category || "Application"}
                           </span>
-                          <span className="text-[11px] text-slate-600 font-medium bg-slate-100 px-2 py-0.5 rounded">
+                          <span className="text-[11px] font-mono text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200/60">
                             v{activeScan.version || "1.0.0"}
                           </span>
                           <span className="text-[11px] text-slate-500 font-mono">
@@ -1157,7 +1157,7 @@ function DashboardContent() {
                             </p>
                           </div>
 
-                          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-blue-600 font-medium">
+                          <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] font-mono text-blue-600 font-semibold uppercase tracking-wider">
                             <span>Inspect Telemetry</span>
                             <ChevronRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
                           </div>
@@ -1341,13 +1341,13 @@ function DashboardContent() {
                     {selectedModule.icon}
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-slate-900">{selectedModule.name}</h3>
+                    <h3 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">{selectedModule.name}</h3>
                     <p className="text-[10px] text-slate-500 font-mono">{selectedModule.statusText}</p>
                   </div>
                 </div>
                 <button
                   onClick={() => setSelectedModule(null)}
-                  className="text-slate-400 hover:text-slate-600 p-1 rounded hover:bg-slate-100"
+                  className="text-slate-400 hover:text-slate-600 p-1 rounded hover:bg-slate-100 cursor-pointer"
                 >
                   <X size={15} />
                 </button>
@@ -1362,7 +1362,7 @@ function DashboardContent() {
                 </div>
 
                 <div>
-                  <h4 className="text-slate-800 font-semibold mb-2">Forensic Findings & Telemetry</h4>
+                  <h4 className="text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500 mb-2">Forensic Findings & Telemetry</h4>
                   <div className="space-y-1.5">
                     {selectedModule.reasons.map((r, rIdx) => (
                       <div key={rIdx} className="flex items-start gap-2 p-2 rounded bg-slate-50 border border-slate-200 text-slate-700">
@@ -1393,7 +1393,7 @@ function DashboardContent() {
               <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <FileText size={16} className="text-blue-600" />
-                  <h3 className="text-xs font-bold text-slate-900">Security Audit Dossier</h3>
+                  <h3 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">Security Audit Dossier</h3>
                 </div>
                 <button
                   onClick={() => setIsReportOpen(false)}

@@ -563,7 +563,7 @@ export default function ScanHistoryPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200/90 rounded-xl p-4 shadow-card flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
+                <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
                   Total Analyzed
                 </div>
                 <div className="text-2xl font-bold font-mono text-slate-900 mt-1">{totalScans}</div>
@@ -575,7 +575,7 @@ export default function ScanHistoryPage() {
 
             <div className="bg-white border border-slate-200/90 rounded-xl p-4 shadow-card flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
+                <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
                   Critical Fraud
                 </div>
                 <div className="text-2xl font-bold font-mono text-rose-600 mt-1">{highRiskCount}</div>
@@ -587,7 +587,7 @@ export default function ScanHistoryPage() {
 
             <div className="bg-white border border-slate-200/90 rounded-xl p-4 shadow-card flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
+                <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
                   Suspicious Apps
                 </div>
                 <div className="text-2xl font-bold font-mono text-amber-600 mt-1">{mediumRiskCount}</div>
@@ -599,7 +599,7 @@ export default function ScanHistoryPage() {
 
             <div className="bg-white border border-slate-200/90 rounded-xl p-4 shadow-card flex items-center justify-between">
               <div>
-                <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
+                <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider font-mono">
                   Verified Safe
                 </div>
                 <div className="text-2xl font-bold font-mono text-emerald-600 mt-1">{lowRiskCount}</div>
@@ -738,7 +738,7 @@ export default function ScanHistoryPage() {
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="text-left text-slate-500 font-semibold border-b border-slate-200">
+                  <tr className="text-left font-mono text-[10px] uppercase font-semibold text-slate-500 tracking-wider border-b border-slate-200">
                     <th className="py-2.5 px-3 w-8">
                       <input
                         type="checkbox"
@@ -811,7 +811,7 @@ export default function ScanHistoryPage() {
                                 {s.app_icon ? (
                                   <img src={s.app_icon} alt="" className="w-full h-full object-cover" />
                                 ) : (
-                                  <span className="font-bold text-slate-600 text-[10px]">{initials}</span>
+                                  <span className="font-bold text-slate-600 text-[10px] font-mono">{initials}</span>
                                 )}
                               </div>
                               <div className="truncate max-w-[240px]">
@@ -827,9 +827,9 @@ export default function ScanHistoryPage() {
                           </td>
 
                           <td className="py-3 px-3">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 font-mono text-[11px]">
                               <MethodIcon size={13} className={methodMeta.iconColor} />
-                              <span className="text-slate-600 font-medium">{methodMeta.label}</span>
+                              <span className="text-slate-600">{methodMeta.label}</span>
                             </div>
                           </td>
 
@@ -844,13 +844,13 @@ export default function ScanHistoryPage() {
                           </td>
 
                           <td className="py-3 px-3">
-                            <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold border ${riskMeta.badgeClass}`}>
+                            <span className={`inline-block px-2 py-0.5 rounded font-mono text-[10px] font-semibold uppercase tracking-wider border ${riskMeta.badgeClass}`}>
                               {riskMeta.level}
                             </span>
                           </td>
 
                           <td className="py-3 px-3">
-                            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-700 font-medium">
                               <CheckCircle2 size={11} className="text-emerald-600" />
                               Analyzed
                             </span>

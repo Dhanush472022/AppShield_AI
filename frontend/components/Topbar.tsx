@@ -138,7 +138,7 @@ export default function Topbar({
               />
             ) : (
               <div
-                className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-[10px]"
+                className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-[10px]"
                 suppressHydrationWarning
               >
                 {initials}
@@ -168,7 +168,7 @@ export default function Topbar({
                     }}
                   />
                 ) : (
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
+                  <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0">
                     {initials}
                   </div>
                 )}
@@ -181,7 +181,7 @@ export default function Topbar({
                       {adminEmail}
                     </div>
                   )}
-                  <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-mono font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                  <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200">
                     {adminRole}
                   </span>
                 </div>

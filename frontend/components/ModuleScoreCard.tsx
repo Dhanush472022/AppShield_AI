@@ -25,9 +25,9 @@ export default function ModuleScoreCard({
 
   return (
     <div className="panel p-4 flex flex-col items-center text-center">
-      <div className="flex items-center gap-1.5 self-start text-xs text-slate-600 mb-3">
-        <Icon size={13} />
-        {title}
+      <div className="flex items-center gap-1.5 self-start text-xs font-semibold text-slate-800 tracking-tight mb-3">
+        <Icon size={13} className="text-slate-500" />
+        <span>{title}</span>
       </div>
       <div className="relative w-16 h-16">
         <svg width={64} height={64} viewBox="0 0 64 64" className="-rotate-90">
@@ -44,15 +44,15 @@ export default function ModuleScoreCard({
             strokeLinecap="round"
           />
         </svg>
-        <div className="absolute inset-0 flex items-center justify-center text-sm font-bold text-slate-900">
+        <div className="absolute inset-0 flex items-center justify-center text-sm font-bold font-mono text-slate-900">
           {percent}%
         </div>
       </div>
-      <div className="text-xs font-semibold mt-2" style={{ color }}>
+      <div className="text-[10px] font-mono font-semibold uppercase tracking-wider mt-2.5" style={{ color }}>
         {label}
       </div>
-      <div className="text-[11px] text-slate-500 mt-0.5">{detail}</div>
-      <button className="mt-3 w-full text-[11px] py-1.5 rounded-md border border-bg-border text-slate-700 hover:text-slate-900 hover:border-brand/50 transition-colors">
+      <div className="text-[11px] text-slate-500 leading-snug mt-0.5">{detail}</div>
+      <button className="mt-3 w-full text-[11px] font-medium py-1.5 rounded-md border border-slate-200 text-slate-700 hover:text-slate-900 hover:border-blue-400 transition-colors cursor-pointer">
         {MODULE_SCORE_CARD.viewDetails}
       </button>
     </div>

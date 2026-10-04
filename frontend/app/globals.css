@@ -18,9 +18,77 @@
 html, body {
   background-color: #f8fafc;
   color: #0f172a;
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.011em;
+}
+
+/* AI Copilot Unified Monospace Stack */
+code, kbd, samp, pre, .font-mono {
+  font-family: var(--font-mono), "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-feature-settings: "liga" 1, "calt" 1;
+}
+
+/* AI Copilot Typography Tokens & Utilities */
+.copilot-header {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #0f172a;
+}
+
+.copilot-sub {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: #94a3b8;
+  letter-spacing: 0.025em;
+}
+
+.copilot-code {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  background-color: #f1f5f9;
+  color: #1d4ed8;
+  border: 1px solid #cbd5e1;
+}
+
+.copilot-badge {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  border-width: 1px;
+}
+
+.copilot-table-th {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+
+.copilot-metric {
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.copilot-prose {
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 12px;
+  line-height: 1.625;
+  color: #334155;
 }
 
 /* Slim Custom Scrollbars for light theme */
@@ -294,9 +362,10 @@ html, body {
 }
 
 .ag-brand-name {
-  font-size: 1.6rem;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 1.35rem;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
   line-height: 1.15;
 }
 
@@ -304,26 +373,29 @@ html, body {
 .ag-brand-guard { color: #2563eb; }
 
 .ag-brand-tagline {
-  font-size: 0.8rem;
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 0.72rem;
   font-weight: 500;
   color: #64748b;
-  margin-top: 2px;
+  margin-top: 3px;
+  letter-spacing: -0.01em;
 }
 
 .ag-section {
   text-align: center;
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
 
 .ag-title {
-  font-size: 1.3rem;
-  font-weight: 800;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 1.15rem;
+  font-weight: 750;
   color: #0f172a;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
 }
 
 .ag-subtitle {
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   color: #64748b;
   margin-top: 2px;
 }
@@ -358,16 +430,17 @@ html, body {
 
 .ag-input {
   width: 100%;
-  height: 44px;
-  border-radius: 12px;
+  height: 42px;
+  border-radius: 10px;
   background-color: #f8fafc;
   border: 1px solid #cbd5e1;
-  padding: 0 1rem 0 2.65rem;
-  font-size: 0.9rem;
+  padding: 0 1rem 0 2.5rem;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 0.8125rem;
   font-weight: 500;
   color: #0f172a;
   outline: none;
-  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
   transition: all 0.2s ease;
   box-sizing: border-box;
 }
@@ -422,7 +495,7 @@ html, body {
   display: flex;
   align-items: flex-start;
   gap: 0.5rem;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: #475569;
   cursor: pointer;
   user-select: none;
@@ -430,8 +503,8 @@ html, body {
 }
 
 .ag-checkbox {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 4px;
   accent-color: #2563eb;
   cursor: pointer;
@@ -440,7 +513,8 @@ html, body {
 }
 
 .ag-link {
-  font-size: 0.8rem;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 0.78rem;
   font-weight: 600;
   color: #2563eb;
   text-decoration: none;
@@ -457,13 +531,15 @@ html, body {
 /* Primary Action Button */
 .ag-btn-primary {
   width: 100%;
-  height: 44px;
-  border-radius: 12px;
+  height: 42px;
+  border-radius: 10px;
   background: #2563eb;
   color: #ffffff;
   border: 1px solid transparent;
-  font-size: 0.95rem;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 0.8125rem;
   font-weight: 600;
+  letter-spacing: -0.01em;
   cursor: pointer;
   box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
   display: flex;
@@ -515,20 +591,23 @@ html, body {
 }
 
 .ag-divider-text {
-  font-size: 0.72rem;
+  font-family: var(--font-mono), "JetBrains Mono", monospace;
+  font-size: 0.68rem;
   font-weight: 600;
   color: #94a3b8;
   letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .ag-btn-google {
   width: 100%;
-  height: 44px;
-  border-radius: 9999px;
+  height: 42px;
+  border-radius: 10px;
   background-color: #ffffff;
-  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  border: 1px solid #cbd5e1;
   color: #1e293b;
-  font-size: 0.88rem;
+  font-family: var(--font-inter), "Inter", sans-serif;
+  font-size: 0.8125rem;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -536,17 +615,13 @@ html, body {
   gap: 0.55rem;
   cursor: pointer;
   text-decoration: none;
-  box-shadow: 
-    4px 4px 10px rgba(163, 177, 198, 0.3), 
-    -4px -4px 10px rgba(255, 255, 255, 0.95);
-  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+  box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04);
+  transition: all 0.15s ease;
 }
 
 .ag-btn-google:hover {
-  transform: translateY(-1px);
-  box-shadow: 
-    6px 6px 14px rgba(163, 177, 198, 0.4), 
-    -5px -5px 12px rgba(255, 255, 255, 1);
+  background-color: #f8fafc;
+  border-color: #94a3b8;
 }
 
 .ag-footer {

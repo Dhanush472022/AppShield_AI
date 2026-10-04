@@ -21,4 +21,6 @@ datasets/*/raw/*
 datasets/*/processed/*
 !datasets/*/raw/.gitkeep
 !datasets/*/processed/.gitkeep
-
+scratch/
+backend/scratch/
+backend/frontend/
