@@ -35,15 +35,8 @@ if not exist "%FRONTEND%\node_modules" (
   exit /b 1
 )
 
-echo Starting backend on http://localhost:8000 ...
-start "AppShield AI Backend" /D "%BACKEND%" cmd /k "call venv\Scripts\activate.bat && uvicorn app.main:app --reload --port 8000"
-
-echo Starting frontend on http://localhost:3000 ...
-start "AppShield AI Frontend" /D "%FRONTEND%" cmd /k "npm.cmd run dev"
-
+echo Starting AppShield AI backend (port 8000) and frontend (port 3000) inside this terminal...
+echo Press Ctrl+C at any time to stop both services.
 echo.
-echo AppShield AI is starting.
-echo Keep the Backend and Frontend terminal windows open while using the app.
-echo Open http://localhost:3000 after the frontend reports it is ready.
-echo.
-pause
+
+npm.cmd run dev

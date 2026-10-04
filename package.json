@@ -3,7 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": ".\\start-dev.cmd",
-    "start": ".\\start-dev.cmd"
+    "dev": "concurrently -k -n \"backend,frontend\" -c \"cyan.bold,magenta.bold\" \"node scripts/dev-backend.js\" \"npm --prefix frontend run dev\"",
+    "dev:backend": "node scripts/dev-backend.js",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "start": "npm run dev"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
   }
 }
