@@ -614,7 +614,7 @@ function DashboardContent() {
       const res = await api.copilotChat(
         text,
         activeScan?.scan_id,
-        "gemini-3.8-flash",
+        undefined,
         fileToUpload || undefined,
         historyJson
       );
@@ -650,7 +650,7 @@ function DashboardContent() {
           id: `bot-fallback-${Date.now()}`,
           sender: "bot",
           text: activeScan
-            ? `Dossier Summary for **${activeScan.app_name}** (${activeScan.package_name}):\n\n• **Risk Score**: ${overallScore}/100 (${riskTitle})\n• **Trust Score**: ${Math.round(activeScan.trust_score ?? 80)}/100\n• **Permissions**: ${processedModules[0]?.statusText || "Audited"}\n• **Bytecode**: ${processedModules[2]?.statusText || "Analyzed"}`
+            ? `Dossier Summary for **${activeScan.app_name}** (${activeScan.package_name}):\n\n• **Risk Score**: ${overallScore}/100 (${riskTitle})\n• **Trust Score**: ${Math.round(activeScan.trust_score ?? (100 - overallScore))}/100\n• **Permissions**: ${processedModules[0]?.statusText || "Audited"}\n• **Bytecode**: ${processedModules[2]?.statusText || "Analyzed"}`
             : "Please enter an Android app package name or Google Play URL to inspect.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
           suggestions: ["Explain analysis results", "Show detailed permission analysis"],
@@ -1221,7 +1221,7 @@ function DashboardContent() {
                   </div>
                   <div>
                     <h2 className="text-xs font-bold text-slate-900 leading-none">Threat Copilot</h2>
-                    <p className="text-[10px] text-slate-400 font-mono mt-0.5">Gemini 3.8 Flash</p>
+                    <p className="text-[10px] text-slate-400 font-mono mt-0.5">Gemini 3.5 Flash</p>
                   </div>
                 </div>
 
