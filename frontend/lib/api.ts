@@ -285,6 +285,28 @@ export const api = {
       return { status: "ok", access_token: mockToken, user: payload };
     }
   },
+
+  forgotPasswordSendOtp: (email: string) =>
+    request("/api/auth/forgot-password/send-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+
+  forgotPasswordVerifyOtp: (email: string, otp: string) =>
+    request("/api/auth/forgot-password/verify-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, otp }),
+    }),
+
+  forgotPasswordReset: (data: { email: string; otp: string; new_password: string; reset_token?: string }) =>
+    request("/api/auth/forgot-password/reset-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+
   uploadAvatar: async (file: File) => {
     const form = new FormData();
     form.append("file", file);
