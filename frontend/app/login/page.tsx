@@ -3,9 +3,136 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { User, Mail, Lock, Eye, EyeOff, ShieldCheck, KeyRound, ArrowLeft, CheckCircle2 } from "lucide-react";
+import { User, Mail, Lock, Eye, EyeOff, ShieldCheck, KeyRound, ArrowLeft, CheckCircle2, Shield, Check } from "lucide-react";
 import { api } from "@/lib/api";
 import { APP_NAME, APP_TAGLINE } from "@/lib/messages";
+
+/* ─── Password Strength Evaluation ─────────────────────────────── */
+interface PasswordStrengthReport {
+  minLength: boolean;
+  hasUpper: boolean;
+  hasLower: boolean;
+  hasNumber: boolean;
+  hasSpecial: boolean;
+  score: number;
+  isStrong: boolean;
+  label: string;
+  barColor: string;
+  textColor: string;
+}
+
+function evaluatePasswordStrength(pwd: string): PasswordStrengthReport {
+  const minLength = (pwd || "").length >= 8;
+  const hasUpper = /[A-Z]/.test(pwd || "");
+  const hasLower = /[a-z]/.test(pwd || "");
+  const hasNumber = /[0-9]/.test(pwd || "");
+  const hasSpecial = /[!@#$%^&*()_+\-=\[\]{}|;:,.<>?/~`'\"\\^]/.test(pwd || "");
+
+  const criteria = [minLength, hasUpper, hasLower, hasNumber, hasSpecial];
+  const score = criteria.filter(Boolean).length;
+  const isStrong = score === 5;
+
+  let label = "Very Weak";
+  let barColor = "bg-rose-500";
+  let textColor = "text-rose-600";
+
+  if (score === 5) {
+    label = "Strong";
+    barColor = "bg-emerald-500";
+    textColor = "text-emerald-600";
+  } else if (score === 4) {
+    label = "Good";
+    barColor = "bg-teal-500";
+    textColor = "text-teal-600";
+  } else if (score === 3) {
+    label = "Fair";
+    barColor = "bg-amber-500";
+    textColor = "text-amber-600";
+  } else if (score >= 1) {
+    label = "Weak";
+    barColor = "bg-orange-500";
+    textColor = "text-orange-600";
+  }
+
+  return {
+    minLength,
+    hasUpper,
+    hasLower,
+    hasNumber,
+    hasSpecial,
+    score,
+    isStrong,
+    label,
+    barColor,
+    textColor,
+  };
+}
+
+function PasswordStrengthMeter({ password }: { password: string }) {
+  if (!password) return null;
+  const strength = evaluatePasswordStrength(password);
+
+  return (
+    <div className="mt-2 p-3 rounded-xl bg-slate-50/90 border border-slate-200/90 shadow-xs transition-all duration-200">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-slate-700">Password Strength:</span>
+          <span className={`text-[11px] font-bold ${strength.textColor}`}>
+            {strength.label}
+          </span>
+        </div>
+        <span className="text-[10px] font-mono text-slate-500">
+          {strength.score}/5 requirements
+        </span>
+      </div>
+
+      {/* 5-segment animated indicator */}
+      <div className="grid grid-cols-5 gap-1 mb-2.5">
+        {[1, 2, 3, 4, 5].map((idx) => {
+          const active = strength.score >= idx;
+          return (
+            <div
+              key={idx}
+              className={`h-1.5 rounded-full transition-all duration-300 ${
+                active ? strength.barColor : "bg-slate-200"
+              }`}
+            />
+          );
+        })}
+      </div>
+
+      {/* Requirements checklist */}
+      <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
+        <ChecklistItem met={strength.minLength} label="8+ characters" />
+        <ChecklistItem met={strength.hasUpper} label="Uppercase (A-Z)" />
+        <ChecklistItem met={strength.hasLower} label="Lowercase (a-z)" />
+        <ChecklistItem met={strength.hasNumber} label="Number (0-9)" />
+        <ChecklistItem met={strength.hasSpecial} label="Special character (!@#...)" className="col-span-2" />
+      </div>
+    </div>
+  );
+}
+
+function ChecklistItem({ met, label, className = "" }: { met: boolean; label: string; className?: string }) {
+  return (
+    <div
+      className={`flex items-center gap-1.5 py-0.5 transition-colors duration-150 ${
+        met ? "text-emerald-700 font-medium" : "text-slate-500 font-normal"
+      } ${className}`}
+    >
+      <span
+        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px] font-bold transition-all duration-200 shrink-0 ${
+          met
+            ? "bg-emerald-600 text-white shadow-xs"
+            : "bg-slate-200 text-slate-400"
+        }`}
+      >
+        {met ? "✓" : "•"}
+      </span>
+      <span className="truncate">{label}</span>
+    </div>
+  );
+}
 
 /* ─── AppShield AI Logo ────────────────────────────────────────── */
 function AppShieldLogo({ size = 52 }: { size?: number }) {
@@ -133,8 +260,21 @@ export default function LoginPage() {
         setError("Please enter a Password.");
         return;
       }
-      if (password.length < 6) {
-        setError("Password should be at least 6 characters long.");
+      const strength = evaluatePasswordStrength(password);
+      if (!strength.isStrong) {
+        if (!strength.minLength) {
+          setError("Password must be at least 8 characters long.");
+        } else if (!strength.hasUpper) {
+          setError("Password must contain at least one uppercase letter (A-Z).");
+        } else if (!strength.hasLower) {
+          setError("Password must contain at least one lowercase letter (a-z).");
+        } else if (!strength.hasNumber) {
+          setError("Password must contain at least one numeric digit (0-9).");
+        } else if (!strength.hasSpecial) {
+          setError("Password must contain at least one special character (!@#$%^&* etc.).");
+        } else {
+          setError("Password must meet all 5 strong password requirements.");
+        }
         return;
       }
       if (password !== confirmPassword) {
@@ -221,8 +361,25 @@ export default function LoginPage() {
       setError("Please enter the complete 6-digit verification OTP.");
       return;
     }
-    if (!newPassword || newPassword.length < 6) {
-      setError("New password must be at least 6 characters long.");
+    if (!newPassword) {
+      setError("Please enter a new password.");
+      return;
+    }
+    const strength = evaluatePasswordStrength(newPassword);
+    if (!strength.isStrong) {
+      if (!strength.minLength) {
+        setError("New password must be at least 8 characters long.");
+      } else if (!strength.hasUpper) {
+        setError("New password must contain at least one uppercase letter (A-Z).");
+      } else if (!strength.hasLower) {
+        setError("New password must contain at least one lowercase letter (a-z).");
+      } else if (!strength.hasNumber) {
+        setError("New password must contain at least one numeric digit (0-9).");
+      } else if (!strength.hasSpecial) {
+        setError("New password must contain at least one special character (!@#$%^&* etc.).");
+      } else {
+        setError("New password must meet all 5 strong password requirements.");
+      }
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -413,7 +570,7 @@ export default function LoginPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         autoComplete="new-password"
-                        placeholder="Password"
+                        placeholder="Create Strong Password"
                         required
                         className="ag-input ag-input--password"
                       />
@@ -426,6 +583,8 @@ export default function LoginPage() {
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
+                    {/* Live Password Strength Meter */}
+                    <PasswordStrengthMeter password={password} />
                   </div>
 
                   {/* Confirm Password */}
@@ -610,7 +769,7 @@ export default function LoginPage() {
                     type={showNewPassword ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="New Password (min 6 chars)"
+                    placeholder="New Strong Password (min 8 chars)"
                     required
                     className="ag-input ag-input--password"
                   />
@@ -623,6 +782,8 @@ export default function LoginPage() {
                     {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                   </button>
                 </div>
+                {/* Live Password Strength Meter */}
+                <PasswordStrengthMeter password={newPassword} />
               </div>
 
               {/* Confirm New Password */}
@@ -677,7 +838,7 @@ export default function LoginPage() {
               <button
                 id="ag-reset-submit-btn"
                 type="submit"
-                disabled={submitting || otpCode.length < 6 || newPassword.length < 6}
+                disabled={submitting || otpCode.length < 6 || !evaluatePasswordStrength(newPassword).isStrong}
                 className="ag-btn-primary"
               >
                 {submitting ? (

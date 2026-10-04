@@ -9,6 +9,7 @@ import base64
 import json
 import uuid
 import secrets
+import re
 
 import httpx
 from pathlib import Path
@@ -137,6 +138,34 @@ def _admin_user() -> dict:
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
+
+
+def validate_strong_password(password: str) -> tuple[bool, str]:
+    """
+    Validates that a password satisfies strong password complexity criteria:
+    - Minimum 8 characters
+    - Maximum 128 characters
+    - At least 1 uppercase letter (A-Z)
+    - At least 1 lowercase letter (a-z)
+    - At least 1 numeric digit (0-9)
+    - At least 1 special character (!@#$%^&*()_+-=[]{}|;:,.<>? etc.)
+    """
+    if not password:
+        return False, "Password cannot be empty."
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters long."
+    if len(password) > 128:
+        return False, "Password cannot exceed 128 characters."
+    if not re.search(r"[A-Z]", password):
+        return False, "Password must contain at least one uppercase letter (A-Z)."
+    if not re.search(r"[a-z]", password):
+        return False, "Password must contain at least one lowercase letter (a-z)."
+    if not re.search(r"\d", password):
+        return False, "Password must contain at least one numeric digit (0-9)."
+    if not re.search(r"[!@#$%^&*()_+\-=\[\]{}|;:,.<>?/~`'\"\\^]", password):
+        return False, "Password must contain at least one special character (!@#$%^&* etc.)."
+    return True, ""
+
 
 
 def authenticate_user(username: str, password: str) -> Optional[dict]:
@@ -306,8 +335,9 @@ async def signup(req: SignupRequest) -> Token:
     email = req.email.strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="Email is required.")
-    if len(req.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    is_valid, err_msg = validate_strong_password(req.password)
+    if not is_valid:
+        raise HTTPException(status_code=400, detail=err_msg)
 
     if email == settings.ADMIN_USERNAME.lower():
         raise HTTPException(status_code=400, detail="Username or email is already taken.")
@@ -1003,8 +1033,9 @@ async def reset_password_with_otp(req: ResetPasswordWithOtpRequest) -> dict:
 
     if not clean_email:
         raise HTTPException(status_code=400, detail="Email is required.")
-    if not new_password or len(new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long.")
+    is_valid, err_msg = validate_strong_password(new_password)
+    if not is_valid:
+        raise HTTPException(status_code=400, detail=err_msg)
 
     # Validate authorization via reset_token or direct OTP
     authorized = False
