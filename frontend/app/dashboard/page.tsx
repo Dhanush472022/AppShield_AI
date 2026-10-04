@@ -1241,17 +1241,36 @@ function DashboardContent() {
                         </div>
                       </div>
 
+                      {/* Metric 3: AI Prediction Certainty (Confidence) */}
                       <div>
-                        <div className="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
-                          AI Accuracy
+                        <div className="flex items-center gap-1 text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
+                          <span>AI Certainty</span>
+                          <span
+                            className="cursor-help text-slate-400 hover:text-slate-600 transition-colors"
+                            title="How confident the AI is in this specific verdict based on this app's features. (Overall model benchmark accuracy is 94.2%)"
+                          >
+                            <Info size={11} />
+                          </span>
                         </div>
                         <div className="flex items-baseline gap-1 mt-0.5">
                           <span className="text-2xl font-bold font-mono text-slate-800">
-                            {activeScan.confidence || 94}%
+                            {activeScan.confidence ? `${activeScan.confidence}%` : "94%"}
                           </span>
                         </div>
-                        <div className="text-[10px] text-emerald-600 font-semibold mt-0.5">
-                          ✓ High Confidence
+                        <div
+                          className={`text-[10px] font-semibold mt-0.5 ${
+                            (activeScan.confidence ?? 94) >= 80
+                              ? "text-emerald-600"
+                              : (activeScan.confidence ?? 94) >= 60
+                              ? "text-amber-600"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          {(activeScan.confidence ?? 94) >= 80
+                            ? "✓ High Certainty"
+                            : (activeScan.confidence ?? 94) >= 60
+                            ? "🟡 Moderate Certainty"
+                            : "⚖️ Borderline Call"}
                         </div>
                       </div>
                     </div>
