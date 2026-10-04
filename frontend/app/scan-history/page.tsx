@@ -172,8 +172,45 @@ function exportToCsv(scans: ScanResult[]) {
 
 export default function ScanHistoryPage() {
   const router = useRouter();
-  const currentUsername = useMemo(() => api.adminUsername() || "admin", []);
-  const currentUserRole = useMemo(() => api.adminRole(), []);
+  const [profile, setProfile] = useState<{
+    email?: string;
+    fullName?: string;
+    username?: string;
+    avatarUrl?: string;
+    role?: string;
+  } | null>(null);
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    const fetchUser = () => {
+      api.getCurrentUser?.()
+        .then((data: any) => {
+          if (data && (data.email || data.avatar_url || data.username)) {
+            setProfile({
+              email: data.email,
+              fullName: data.full_name,
+              username: data.username,
+              avatarUrl: data.avatar_url,
+              role: data.role,
+            });
+            setAvatarError(false);
+          }
+        })
+        .catch(() => {});
+    };
+
+    fetchUser();
+    const handleUserChanged = () => fetchUser();
+    window.addEventListener("appshield_user_changed", handleUserChanged);
+    return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
+  }, []);
+
+  const currentUsername = profile?.username || api.adminUsername() || "admin";
+  const currentUserRole =
+    profile?.role === "super_admin" || profile?.role === "admin"
+      ? "Administrator"
+      : (api.adminRole() || "Security Analyst");
+  const currentAvatar = profile?.avatarUrl || api.adminAvatar();
   const isAdmin = currentUserRole === "Super Admin" || currentUserRole === "Administrator" || currentUsername === "admin";
   const [viewScope, setViewScope] = useState<"my" | "all">("my");
   const [myScansCount, setMyScansCount] = useState<number>(0);
@@ -461,9 +498,18 @@ export default function ScanHistoryPage() {
           {/* Account Scope Switcher Bar */}
           <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-slate-200/90 p-3.5 px-4 rounded-xl shadow-card">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs">
-                {currentUsername.slice(0, 2).toUpperCase()}
-              </div>
+              {currentAvatar && !avatarError ? (
+                <img
+                  src={currentAvatar}
+                  alt={currentUsername}
+                  className="w-8 h-8 rounded-lg object-cover border border-slate-200 shadow-2xs"
+                  onError={() => setAvatarError(true)}
+                />
+              ) : (
+                <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs shadow-2xs">
+                  {currentUsername.slice(0, 2).toUpperCase()}
+                </div>
+              )}
               <div className="leading-tight">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-900">{currentUsername}</span>

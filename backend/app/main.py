@@ -39,6 +39,13 @@ app.include_router(models_router.router)
 app.include_router(datasets_router.router)
 app.include_router(reports_router.router)
 
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+
+AVATARS_DIR = Path(__file__).resolve().parent / "static" / "avatars"
+AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static/avatars", StaticFiles(directory=str(AVATARS_DIR)), name="avatars")
+
 
 @app.on_event("startup")
 def on_startup():

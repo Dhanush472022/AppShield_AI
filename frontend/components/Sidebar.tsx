@@ -64,8 +64,7 @@ export default function Sidebar() {
   } | null>(null);
   const [avatarError, setAvatarError] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
+  const reloadProfile = () => {
     api.getCurrentUser?.()
       .then((data: any) => {
         if (data && (data.email || data.avatar_url || data.username)) {
@@ -76,10 +75,24 @@ export default function Sidebar() {
             avatarUrl: data.avatar_url,
             role: data.role,
           });
+          setAvatarError(false);
         }
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    setMounted(true);
+    reloadProfile();
+
+    const handleUserChanged = () => reloadProfile();
+    window.addEventListener("appshield_user_changed", handleUserChanged);
+    return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
   }, []);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [profile?.avatarUrl]);
 
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;

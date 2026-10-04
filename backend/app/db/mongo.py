@@ -66,10 +66,9 @@ def seed_default_users() -> bool:
         pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
         admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
 
-        import hashlib
         analyst_email = "analyst@appshield.ai"
-        admin_avatar = f"https://www.gravatar.com/avatar/{hashlib.md5(admin_email.strip().lower().encode()).hexdigest()}?s=200&d=identicon"
-        analyst_avatar = f"https://www.gravatar.com/avatar/{hashlib.md5(analyst_email.strip().lower().encode()).hexdigest()}?s=200&d=identicon"
+        admin_avatar = None
+        analyst_avatar = None
 
         # 1. Super Admin User
         users_collection.update_one(
