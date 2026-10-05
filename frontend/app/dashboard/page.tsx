@@ -718,15 +718,16 @@ function DashboardContent() {
       const isTargetSuspicious = score >= 30 && score < 70;
       const statusLabel = isTargetSafe ? "Verified Safe" : isTargetSuspicious ? "Caution Recommended" : "High Risk";
       const targetModel = getModelTelemetry(activeScan.model_used);
+      const safetyEmoji = isTargetSafe ? "🟢" : isTargetSuspicious ? "🟡" : "🔴";
       const switchNotice: ChatMessage = {
         id: `switch-${activeScan.scan_id}-${Date.now()}`,
         sender: "bot",
-        text: `📌 Now viewing **${activeScan.app_name || activeScan.package_name}**.\n\n• Safety Level: **${statusLabel}** (${score}/100)\n• Trust Rating: **${Math.round(activeScan.trust_score ?? 80)}/100**\n• ML Model: **${targetModel.name}** (${targetModel.family})\n• Status: All 8 safety checks completed.\n\nFeel free to ask questions like: "Is it safe to install?", "What permissions does it need?", or "Why is it flagged?"`,
+        text: `📌 Checking **${activeScan.app_name || activeScan.package_name}**\n\n${safetyEmoji} **Verdict**: **${statusLabel}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${score}/100)\n\nAsk me anything in plain English — for example, *"Is it safe?"* or *"What can it do?"*`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         suggestions: [
           `Is ${activeScan.app_name || "this app"} safe to install?`,
-          "Explain permissions in simple terms",
-          "What risks should I be aware of?",
+          "What can this app see on my phone?",
+          "Why was it flagged?",
         ],
       };
       setChatMessages((prev) => [...prev, switchNotice]);
@@ -901,9 +902,10 @@ function DashboardContent() {
   };
 
   const handleClearChat = () => {
+    const safetyEmoji = isSafe ? "🟢" : isSuspicious ? "🟡" : "🔴";
     const greetingText = activeScan
-      ? `AppShield AI Assistant ready for **${activeScan.app_name || activeScan.package_name}**.\n\n• Safety Level: **${isSafe ? "Verified Safe" : isSuspicious ? "Caution Recommended" : "High Risk"}** (${overallScore}/100)\n• Trust Rating: **${Math.round(activeScan.trust_score ?? 80)}/100**\n• ML Model: **${activeModelMeta.name}** (${activeModelMeta.family})\n• Status: All 8 safety checks completed.\n\nAsk me anything in plain English! (e.g. "Is this app safe to install?", "What permissions does it need?", or "Why is it flagged?")`
-      : "AppShield AI Assistant ready. Provide a Google Play link, APK URL, or upload an APK file to check if an app is safe.";
+      ? `👋 Hi! I'm your AI Security Assistant.\n\nCurrently checking **${activeScan.app_name || activeScan.package_name}**:\n${safetyEmoji} **Verdict**: **${isSafe ? "Safe to install" : isSuspicious ? "Use with caution" : "Dangerous — High Risk"}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${overallScore}/100)\n\nAsk me anything in plain English! I'll explain clearly without any confusing tech jargon.`
+      : "👋 Hi! I'm your AI Security Assistant. Paste a Google Play link, APK download URL, or upload an app file to find out if it's safe for your phone.";
 
     const defaultMsg: ChatMessage = {
       id: "greeting",
@@ -912,8 +914,8 @@ function DashboardContent() {
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       suggestions: [
         "Is this app safe to install?",
-        "Explain permissions in simple terms",
-        "Why is this app flagged?",
+        "What can this app see on my phone?",
+        "Why was it flagged?",
       ],
     };
     setChatMessages([defaultMsg]);
