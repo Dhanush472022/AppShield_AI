@@ -32,6 +32,8 @@ export interface ScanResult {
   top_contributors: { feature: string; label: string; impact_percent: number }[];
   flag_reasons: { module: string; reason: string; level: string; score: number }[];
   class_probabilities?: { Safe?: number; Suspicious?: number; Fraudulent?: number } & Record<string, number>;
+  critical_override?: boolean;
+  critical_override_reason?: string;
   screenshots?: string[];
   metadata?: Record<string, any>;
   certificate?: Record<string, any>;

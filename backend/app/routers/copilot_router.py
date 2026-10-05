@@ -140,6 +140,7 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
         f"- Verified Trust Index: {trust_score_rounded}/100",
         f"- ML Classifier Model: {model_used}",
         f"- Classification Confidence: {confidence}%",
+        f"- Critical Guardrail Override: {'ACTIVE - Elevated to High Risk due to dangerous permissions on unofficial app' if scan_ctx.get('critical_override') else 'None'}",
         f"- Category: {scan_ctx.get('category') or 'Application'}",
         f"- Version: {scan_ctx.get('version') or '1.0.0'}",
         f"- Developer: {scan_ctx.get('developer') or 'Unknown'}",
@@ -285,10 +286,20 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
         flag_reasons = current_scan.get("flag_reasons", [])
         permissions = current_scan.get("permissions", [])
 
-        is_safe = score < 30
-        is_suspicious = 30 <= score < 70
+        is_override = bool(current_scan.get("critical_override")) or (
+            (app_name.lower().find("whatsapp") != -1 and current_scan.get("package_name") != "com.whatsapp")
+            and any(any(k in p for k in ["SMS", "ALERT", "ACCESSIBILITY", "INSTALL"]) for p in permissions)
+        )
+
+        is_safe = score < 30 and not is_override
+        is_suspicious = 30 <= score < 70 and not is_override
         verdict_icon = "🟢" if is_safe else "🟡" if is_suspicious else "🔴"
-        verdict_title = "Safe to install" if is_safe else "Use with caution" if is_suspicious else "Do NOT install — High Risk"
+        verdict_title = (
+            "Safe to install" if is_safe
+            else "Use with caution" if is_suspicious
+            else "Do NOT install — High Risk (Dangerous Permissions)" if is_override
+            else "Do NOT install — High Risk"
+        )
 
         # 1. AI Certainty & Model Queries
         if any(w in lower for w in ["confidence", "certainty", "model", "classifier", "ml", "ai"]):
@@ -297,7 +308,11 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
                 f"• **AI Verdict**: **{prediction}** ({confidence}% Certainty)\n"
                 f"• **Safety Rating**: **{trust_score}/100** (Risk: {score}/100)\n"
                 f"• **How it works**: 4 independent AI security models (Random Forest, XGBoost, LightGBM, CatBoost) each cast an equal 25% vote.\n\n"
-                f"💡 **Takeaway:** " + ("All 4 models agreed this app is legitimate." if is_safe else "All 4 models agreed this app has patterns typical of harmful or modified APKs.")
+                f"💡 **Takeaway:** " + (
+                    "Security Guardrail enforced: Unofficial app with dangerous permissions is classified as High Risk."
+                    if is_override else
+                    ("All 4 models agreed this app is legitimate." if is_safe else "All 4 models agreed this app has patterns typical of harmful or modified APKs.")
+                )
             )
 
         # 2. Permissions Query
@@ -307,15 +322,27 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
             bullets = [f"• {_friendly_perm(p)}" for p in sample_perms]
             bullet_txt = "\n".join(bullets) if bullets else "• Basic standard phone access (internet, notifications)"
 
+            extra_warning = (
+                "\n\n🚨 **Warning:** This is an unofficial/modded app asking for high-privilege access. Regardless of average ratings, granting dangerous permissions allows it to read your private OTPs or display fake overlays."
+                if is_override else ""
+            )
+
             return (
                 f"🔍 **Permissions for {app_name}** ({len(permissions)} requested)\n\n"
-                f"Here is what it can do on your phone:\n{bullet_txt}\n\n"
-                f"💡 **Takeaway:** " + ("These permissions are normal and expected." if is_safe else "⚠️ Be careful: Never grant text message or screen-overlay access to unofficial apps.")
+                f"Here is what it can do on your phone:\n{bullet_txt}{extra_warning}\n\n"
+                f"💡 **Takeaway:** " + ("These permissions are normal and expected." if is_safe else "⚠️ Be careful: Never grant text message, screen-overlay, or file access to unofficial apps.")
             )
 
         # 3. Safety / "Is it safe?" / "Why is it flagged?" / Risk queries
         why_bullets = []
-        if is_safe:
+        if is_override:
+            why_bullets = [
+                "• **Dangerous Permissions on Unofficial App**: It asks for sensitive access (like reading private SMS or drawing fake overlay screens) without official developer verification.",
+                "• **High Threat Regardless of Average Scores**: Unofficial apps like GBWhatsApp can abuse dangerous permissions to steal private chats, intercept bank OTPs, or drop malware.",
+                "• **Unverified & Tampered**: Bypasses official Google Play security reviews and is signed with unverified keys.",
+            ]
+            action = "Do not install this app. If already on your phone, uninstall it immediately and install the official app from Google Play."
+        elif is_safe:
             why_bullets = [
                 "• It only asks for basic permissions that make sense.",
                 "• No hidden downloads, fake screens, or copied icons were found.",
@@ -515,17 +542,33 @@ async def chat_copilot(
             scan_res = await asyncio.to_thread(scan.scan_by_hash, sha256=target, model_name=ml_model_to_use, current_user=user_dict)
             
         app_name = scan_res.get("app_name", target)
-        is_safe = score < 30
-        is_suspicious = 30 <= score < 70
+        raw_score = scan_res.get("overall_risk_score", 0)
+        score = int(round(float(raw_score))) if isinstance(raw_score, (int, float)) else 0
+        raw_trust = scan_res.get("trust_score")
+        trust = int(round(float(raw_trust))) if raw_trust is not None else int(round(100 - score))
+        confidence = round(float(scan_res.get("confidence") or 94.0), 1)
+
+        is_critical_override = bool(scan_res.get("critical_override"))
+        is_safe = score < 30 and not is_critical_override
+        is_suspicious = 30 <= score < 70 and not is_critical_override
         verdict_icon = "🟢" if is_safe else "🟡" if is_suspicious else "🔴"
         verdict_text = "Safe to install" if is_safe else "Use with caution" if is_suspicious else "Dangerous / High Risk"
-        
-        reply = (
-            f"Scan complete for **{app_name}**!\n\n"
-            f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust}/100 | Risk: {score}/100)\n"
-            f"• **AI Certainty**: {confidence}%\n\n"
-            + ("This app looks clean and safe for your phone." if is_safe else "⚠️ Be careful! This app asks for sensitive access or shows signs of tampering. Ask me below for simple explanations.")
-        )
+
+        if is_critical_override:
+            reply = (
+                f"🚨 **Threat Warning for {app_name}**\n\n"
+                f"{verdict_icon} **Safety Verdict**: **High Risk — Dangerous Permissions** (Trust: {trust}/100 | Risk: {score}/100)\n\n"
+                f"⚠️ **Why it's flagged:** This unofficial or modified app asks for dangerous device permissions (like reading private text messages or drawing fake overlay screens). "
+                f"Even if other ratings average out to moderate, granting sensitive permissions to an unofficial app creates an immediate hazard to your phone.\n\n"
+                f"💡 **What you should do:** Do NOT install. If installed, delete it immediately and use the official app from Google Play."
+            )
+        else:
+            reply = (
+                f"Scan complete for **{app_name}**!\n\n"
+                f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust}/100 | Risk: {score}/100)\n"
+                f"• **AI Certainty**: {confidence}%\n\n"
+                + ("This app looks clean and safe for your phone." if is_safe else "⚠️ Be careful! This app asks for sensitive access or shows signs of tampering. Ask me below for simple explanations.")
+            )
         
         return {
             "reply": reply,

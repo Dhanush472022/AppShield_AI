@@ -141,6 +141,7 @@ interface HumanVerdict {
   summary: string;
   advice: string;
   reasons: string[];
+  isCriticalOverride?: boolean;
 }
 
 function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
@@ -156,8 +157,6 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
   }
 
   const score = Math.round(scan.overall_risk_score ?? 0);
-  const isSafe = score < 30;
-  const isSuspicious = score >= 30 && score < 70;
 
   const rawReasons: string[] = [];
   if (Array.isArray(scan.flag_reasons)) {
@@ -168,6 +167,85 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
 
   const humanReasons = rawReasons.map(humanizeReason);
 
+  // ── Critical Dangerous Permission Guardrail ───────────────────────────
+  // Unofficial / modded apps (such as GBWhatsApp, mod APKs, unverified sideloads)
+  // that request dangerous permissions represent an extreme security threat regardless
+  // of whether other metrics average out to moderate or low. Enforce High Risk.
+  const appNameLower = (scan.app_name || "").toLowerCase();
+  const pkgLower = (scan.package_name || "").toLowerCase();
+
+  const isWhatsAppClone = (appNameLower.includes("whatsapp") || pkgLower.includes("whatsapp")) && pkgLower !== "com.whatsapp";
+  const isKnownMod =
+    isWhatsAppClone ||
+    ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "mod", "hack", "cracked", "instander", "revanced", "lucky.patcher"].some(
+      (term) => pkgLower.includes(term) || appNameLower.includes(term)
+    );
+
+  const isUnofficialOrMod =
+    Boolean(scan.critical_override) ||
+    isWhatsAppClone ||
+    isKnownMod ||
+    scan.input_type === "apk_upload" ||
+    scan.input_type === "apk_url" ||
+    Boolean((scan.module_scores?.apk_static_analysis as any)?.mod_signatures?.length) ||
+    (scan.module_scores?.certificate_analysis?.reasons?.some((r: string) => /testkey|debug|self-signed|unverified/i.test(r)) ?? false);
+
+  const declaredPerms: string[] = Array.isArray(scan.permissions) ? scan.permissions : [];
+  const moduleDangerous = (scan.module_scores?.permission_analysis as any)?.dangerous_permissions || [];
+  const moduleCritical = (scan.module_scores?.permission_analysis as any)?.critical_permissions || [];
+  const allPermsToCheck = Array.from(new Set([...declaredPerms, ...moduleDangerous, ...moduleCritical]));
+
+  const dangerousHits = allPermsToCheck.filter((p: string) =>
+    /ALERT_WINDOW|INSTALL_PACKAGES|ACCESSIBILITY|SMS|CALL_LOG|RECORD_AUDIO|CAMERA|CONTACTS|STORAGE/i.test(p)
+  );
+
+  const isCriticalPermissionOverride =
+    Boolean(scan.critical_override) ||
+    (isUnofficialOrMod && dangerousHits.length > 0);
+
+  if (isCriticalPermissionOverride) {
+    const dangerousFriendlyNames: string[] = [];
+    if (dangerousHits.some((p) => /ALERT_WINDOW/i.test(p))) {
+      dangerousFriendlyNames.push("Draw over other apps: Can display fake login popups to steal passwords");
+    }
+    if (dangerousHits.some((p) => /SMS/i.test(p))) {
+      dangerousFriendlyNames.push("Read & receive text messages: Can secretly intercept one-time bank passwords (OTPs)");
+    }
+    if (dangerousHits.some((p) => /INSTALL_PACKAGES/i.test(p))) {
+      dangerousFriendlyNames.push("Install unknown packages: Can silently download and install hidden malware");
+    }
+    if (dangerousHits.some((p) => /ACCESSIBILITY/i.test(p))) {
+      dangerousFriendlyNames.push("Accessibility control: Can take full remote control of device clicks and screen");
+    }
+    if (dangerousHits.some((p) => /RECORD_AUDIO|CAMERA/i.test(p))) {
+      dangerousFriendlyNames.push("Camera & Microphone access: Can record audio or take photos without your notice");
+    }
+    if (dangerousHits.some((p) => /CONTACTS|STORAGE/i.test(p))) {
+      dangerousFriendlyNames.push("Full file and contact access: Can harvest personal files and address book");
+    }
+
+    const reasonsList = dangerousFriendlyNames.length > 0
+      ? dangerousFriendlyNames
+      : humanReasons.length > 0
+      ? humanReasons
+      : ["Unofficial application requests high-threat device permissions without verified publisher credentials."];
+
+    return {
+      title: "High Risk — Dangerous Permissions Detected",
+      badge: "🚨 Danger: Do Not Install",
+      badgeColor: "bg-rose-50 text-rose-800 border-rose-200/80",
+      summary: scan.critical_override_reason || (
+        "This is an unofficial or modified app (such as GBWhatsApp) requesting dangerous device permissions. Even if other ratings seem average, granting high-privilege access to an unverified app creates an immediate danger to your privacy, chats, and banking security."
+      ),
+      advice: "Do not install this app. Unofficial modified apps bypass Google Play security checks and can steal your chats, intercept bank OTPs, or secretly install malware. Use only the official verified app from Google Play.",
+      reasons: reasonsList,
+      isCriticalOverride: true,
+    };
+  }
+
+  const isSafe = score < 30;
+  const isSuspicious = score >= 30 && score < 70;
+
   if (isSafe) {
     return {
       title: "Looks Safe to Use",
@@ -176,21 +254,20 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
       summary: "This app passed all 8 security checks. We found no malware, fake copycat branding, or suspicious background actions.",
       advice: "Safe to download. The app adheres to standard security guidelines and verified developer signatures.",
       reasons: humanReasons.length > 0 ? humanReasons : ["All 8 security checks passed with normal safety ratings."],
+      isCriticalOverride: false,
     };
   } else if (isSuspicious) {
-    const isWhatsAppClone = scan.app_name?.toLowerCase().includes("whatsapp") && scan.package_name !== "com.whatsapp";
     return {
       title: "Caution Recommended",
       badge: "⚠️ Suspicious Signs Detected",
       badgeColor: "bg-amber-50 text-amber-800 border-amber-200/80",
-      summary: isWhatsAppClone
-        ? "This appears to be an unofficial or modified version of WhatsApp. Unofficial apps bypass official security checks and can access your private messages."
-        : "This app has some suspicious characteristics. While not definitively confirmed as malware, it exhibits unusual behavior or unverified credentials.",
+      summary: "This app has some suspicious characteristics. While not definitively confirmed as malware, it exhibits unusual behavior or unverified credentials.",
       advice: "Be careful. Only install if you fully trust the creator, and never grant permissions to your SMS, contacts, or bank accounts.",
       reasons: humanReasons.length > 0 ? humanReasons : [
         "Unverified developer signature or unofficial distribution source.",
         "Contains background tasks that load extra code after installation."
       ],
+      isCriticalOverride: false,
     };
   } else {
     return {
@@ -203,6 +280,7 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
         "App code or behavior matches known fraudulent patterns.",
         "High likelihood of data harvesting or deceptive overlays."
       ],
+      isCriticalOverride: false,
     };
   }
 }
@@ -252,6 +330,26 @@ function processModuleScores(scan?: ScanResult | null): ProcessedModule[] {
   const screenScore = getScore("screenshot_analysis", 12);
   const metaScore = getScore("metadata_analysis", 14);
 
+  const appNameLower = (scan.app_name || "").toLowerCase();
+  const pkgLower = (scan.package_name || "").toLowerCase();
+  const isWhatsAppClone = (appNameLower.includes("whatsapp") || pkgLower.includes("whatsapp")) && pkgLower !== "com.whatsapp";
+  const isKnownMod =
+    isWhatsAppClone ||
+    ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "mod", "hack", "cracked", "instander", "revanced", "lucky.patcher"].some(
+      (term) => pkgLower.includes(term) || appNameLower.includes(term)
+    );
+  const isUnofficial = Boolean(scan.critical_override) || isWhatsAppClone || isKnownMod || scan.input_type === "apk_upload" || scan.input_type === "apk_url";
+
+  const declaredPerms: string[] = Array.isArray(scan.permissions) ? scan.permissions : [];
+  const moduleDangerous = (scan.module_scores?.permission_analysis as any)?.dangerous_permissions || [];
+  const moduleCritical = (scan.module_scores?.permission_analysis as any)?.critical_permissions || [];
+  const allPermsToCheck = Array.from(new Set([...declaredPerms, ...moduleDangerous, ...moduleCritical]));
+  const hasDangerousPerms = allPermsToCheck.some((p: string) =>
+    /ALERT_WINDOW|INSTALL_PACKAGES|ACCESSIBILITY|SMS|CALL_LOG|RECORD_AUDIO|CAMERA|CONTACTS|STORAGE/i.test(p)
+  );
+  const isPermOverride = Boolean(scan.critical_override) || (isUnofficial && hasDangerousPerms);
+  const effectivePermScore = isPermOverride ? Math.max(permScore, 95) : permScore;
+
   const getBadge = (score: number): "safe" | "caution" | "risk" => {
     return score <= 25 ? "safe" : score <= 60 ? "caution" : "risk";
   };
@@ -270,14 +368,14 @@ function processModuleScores(scan?: ScanResult | null): ProcessedModule[] {
       id: "permissions",
       name: "App Permissions",
       technicalName: "Permissions Analysis",
-      score: permScore,
-      statusText: permScore <= 25 ? "Privileges within standard thresholds" : permScore <= 60 ? "Elevated permission access requested" : "Critical dangerous permissions flagged",
-      simpleStatus: permScore <= 25 ? "Requests normal, standard permissions" : permScore <= 60 ? "Asks for sensitive access (e.g. Contacts, Camera)" : "Asks for dangerous access that could compromise privacy",
-      statusBadge: getBadge(permScore),
+      score: effectivePermScore,
+      statusText: isPermOverride ? "Critical dangerous permissions on unofficial package" : permScore <= 25 ? "Privileges within standard thresholds" : permScore <= 60 ? "Elevated permission access requested" : "Critical dangerous permissions flagged",
+      simpleStatus: isPermOverride ? "🚨 Dangerous access requested by unofficial app (can intercept OTPs or draw overlays)" : permScore <= 25 ? "Requests normal, standard permissions" : permScore <= 60 ? "Asks for sensitive access (e.g. Contacts, Camera)" : "Asks for dangerous access that could compromise privacy",
+      statusBadge: isPermOverride ? "risk" : getBadge(permScore),
       icon: <Lock className="w-4 h-4 text-blue-600" />,
       reasons: rawPermReasons,
       humanizedReasons: rawPermReasons.map(humanizeReason),
-      isSafe: permScore < 40,
+      isSafe: !isPermOverride && permScore < 40,
       explanation: "Checks what hardware and personal data on your phone this app wants to access (like Camera, Contacts, SMS, or Location).",
       whyItMatters: "Malicious or fake apps frequently ask for SMS or Contacts access to steal two-factor login codes or spy on personal messages.",
       actionAdvice: "Check your phone settings after installing. Deny permissions to SMS and Contacts if the app doesn't actually need them.",
@@ -747,20 +845,34 @@ function DashboardContent() {
     return getModelTelemetry(activeScan?.model_used);
   }, [activeScan?.model_used]);
 
-  const overallScore = Math.round(activeScan?.overall_risk_score ?? 0);
-  const isSafe = overallScore < 30;
-  const isSuspicious = overallScore >= 30 && overallScore < 70;
-  const isMalicious = overallScore >= 70;
+  const rawOverallScore = Math.round(activeScan?.overall_risk_score ?? 0);
+  const isCriticalOverride = Boolean(humanVerdict.isCriticalOverride);
+  const overallScore = isCriticalOverride ? Math.max(rawOverallScore, 92) : rawOverallScore;
+  const effectiveTrustScore = isCriticalOverride
+    ? Math.min(Math.round(activeScan?.trust_score ?? 8), 12)
+    : Math.round(activeScan?.trust_score ?? 80);
+
+  const isSafe = !isCriticalOverride && overallScore < 30;
+  const isSuspicious = !isCriticalOverride && overallScore >= 30 && overallScore < 70;
+  const isMalicious = isCriticalOverride || overallScore >= 70;
 
   const scoreThemeColor = isSafe ? "#10b981" : isSuspicious ? "#f59e0b" : "#f43f5e";
-  const riskTitle = isSafe ? "Verified Safe" : isSuspicious ? "Suspicious App" : "Fraudulent / Critical";
+  const riskTitle = isCriticalOverride
+    ? "High Risk — Dangerous Permissions"
+    : isSafe
+    ? "Verified Safe"
+    : isSuspicious
+    ? "Suspicious App"
+    : "Fraudulent / Critical";
   const riskBadgeClass = isSafe
     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
     : isSuspicious
     ? "bg-amber-50 text-amber-700 border-amber-200"
     : "bg-rose-50 text-rose-700 border-rose-200";
 
-  const dynamicVerdictTitle = isSafe
+  const dynamicVerdictTitle = isCriticalOverride
+    ? "High Risk — Unofficial App Requesting Dangerous Permissions"
+    : isSafe
     ? "Application Verified — No Immediate Threats Detected"
     : isSuspicious
     ? "Elevated Threat Signatures Flagged"
@@ -1318,8 +1430,18 @@ function DashboardContent() {
                           <span className="text-xs text-slate-400">/ 100</span>
                         </div>
                         <div className={`text-[10px] font-semibold mt-0.5 ${isSafe ? "text-emerald-600" : isSuspicious ? "text-amber-600" : "text-rose-600"}`}>
-                          {isSafe ? "Low Risk" : isSuspicious ? "Moderate Risk" : "Critical Threat"}
+                          {isCriticalOverride ? "🚨 Critical Risk Override" : isSafe ? "Low Risk" : isSuspicious ? "Moderate Risk" : "Critical Threat"}
                         </div>
+                        {isCriticalOverride && (
+                          <div className="mt-1">
+                            <span
+                              className="text-[9px] font-bold font-mono px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200/90 inline-flex items-center gap-1 cursor-help"
+                              title="Smart Risk Guardrail: Regardless of average metrics, requesting dangerous permissions on an unofficial app enforces High Risk."
+                            >
+                              <span>⚡</span> Risky Perms Override
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       <div>
@@ -1328,7 +1450,7 @@ function DashboardContent() {
                         </div>
                         <div className="flex items-baseline gap-1 mt-0.5">
                           <span className="text-2xl font-bold font-mono text-slate-900">
-                            {Math.round(activeScan.trust_score ?? 80)}
+                            {effectiveTrustScore}
                           </span>
                           <span className="text-xs text-slate-400">/ 100</span>
                         </div>
@@ -1432,6 +1554,20 @@ function DashboardContent() {
                         <h4 className="text-sm font-bold text-slate-900 mt-1 mb-1">
                           {humanVerdict.title}
                         </h4>
+
+                        {humanVerdict.isCriticalOverride && (
+                          <div className="my-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
+                            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                            <div>
+                              <span className="font-bold text-rose-950 block text-[11px]">
+                                Critical Threat: High-Risk Permission Override
+                              </span>
+                              <span className="text-[11px] text-rose-800 leading-snug">
+                                Even if overall metrics average out to moderate, requesting dangerous permissions on an unofficial or modified app creates an immediate security hazard.
+                              </span>
+                            </div>
+                          </div>
+                        )}
 
                         <p className="text-xs text-slate-600 leading-relaxed mb-3">
                           {humanVerdict.summary}
