@@ -864,6 +864,7 @@ function DashboardContent() {
     : isSuspicious
     ? "Suspicious App"
     : "Fraudulent / Critical";
+  const riskEmoji = isCriticalOverride ? "🚨" : isSafe ? "🟢" : isSuspicious ? "🟡" : "🔴";
   const riskBadgeClass = isSafe
     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
     : isSuspicious
@@ -1375,8 +1376,11 @@ function DashboardContent() {
                           <h1 className="text-base font-bold text-slate-900 tracking-tight">
                             {activeScan.app_name || activeScan.package_name}
                           </h1>
-                          <span className={`font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border ${riskBadgeClass}`}>
-                            {riskTitle}
+                          <span
+                            className={`inline-flex items-center justify-center w-6 h-6 rounded-md border text-xs cursor-help select-none shrink-0 ${riskBadgeClass}`}
+                            title={riskTitle}
+                          >
+                            {riskEmoji}
                           </span>
                         </div>
 
@@ -1429,19 +1433,12 @@ function DashboardContent() {
                           </span>
                           <span className="text-xs text-slate-400">/ 100</span>
                         </div>
-                        <div className={`text-[10px] font-semibold mt-0.5 ${isSafe ? "text-emerald-600" : isSuspicious ? "text-amber-600" : "text-rose-600"}`}>
-                          {isCriticalOverride ? "🚨 Critical Risk Override" : isSafe ? "Low Risk" : isSuspicious ? "Moderate Risk" : "Critical Threat"}
+                        <div
+                          className={`text-[10px] font-semibold mt-0.5 ${isSafe ? "text-emerald-600" : isSuspicious ? "text-amber-600" : "text-rose-600"}`}
+                          title={isCriticalOverride ? "Elevated to High Risk: Unofficial app requesting dangerous permissions" : undefined}
+                        >
+                          {isSafe ? "Low Risk" : isSuspicious ? "Moderate Risk" : "Critical Threat"}
                         </div>
-                        {isCriticalOverride && (
-                          <div className="mt-1">
-                            <span
-                              className="text-[9px] font-bold font-mono px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200/90 inline-flex items-center gap-1 cursor-help"
-                              title="Smart Risk Guardrail: Regardless of average metrics, requesting dangerous permissions on an unofficial app enforces High Risk."
-                            >
-                              <span>⚡</span> Risky Perms Override
-                            </span>
-                          </div>
-                        )}
                       </div>
 
                       <div>
