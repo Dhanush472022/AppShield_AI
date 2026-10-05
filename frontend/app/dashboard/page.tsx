@@ -399,6 +399,7 @@ function processModuleScores(scan?: ScanResult | null): ProcessedModule[] {
 
 interface ModelTelemetryInfo {
   name: string;
+  shortName: string;
   family: string;
   type: string;
   badgeColor: string;
@@ -412,6 +413,7 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
   if (raw.includes("ensemble")) {
     return {
       name: "Ensemble Consensus (RF + XGB + LGBM + CatBoost)",
+      shortName: "4-in-1 Ensemble",
       family: "Multi-Model Consensus",
       type: "Soft-Voting Meta Ensemble",
       badgeColor: "text-purple-700 bg-purple-50 border-purple-200",
@@ -423,6 +425,7 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
   if (raw.includes("lightgbm")) {
     return {
       name: "LightGBM",
+      shortName: "LightGBM",
       family: "Gradient Boost",
       type: "High-Speed Tree Booster",
       badgeColor: "text-sky-700 bg-sky-50 border-sky-200",
@@ -434,6 +437,7 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
   if (raw.includes("xgboost")) {
     return {
       name: "XGBoost",
+      shortName: "XGBoost",
       family: "Extreme Boost",
       type: "Gradient Boosted Trees",
       badgeColor: "text-indigo-700 bg-indigo-50 border-indigo-200",
@@ -445,6 +449,7 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
   if (raw.includes("catboost")) {
     return {
       name: "CatBoost",
+      shortName: "CatBoost",
       family: "Categorical Boost",
       type: "Gradient Boosted Trees",
       badgeColor: "text-amber-700 bg-amber-50 border-amber-200",
@@ -456,6 +461,7 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
   if (raw.includes("randomforest") || raw.includes("forest") || raw.includes("rf")) {
     return {
       name: "Random Forest",
+      shortName: "Random Forest",
       family: "Ensemble Trees",
       type: "Multi-Tree Classifier",
       badgeColor: "text-emerald-700 bg-emerald-50 border-emerald-200",
@@ -464,8 +470,10 @@ function getModelTelemetry(rawModel?: string): ModelTelemetryInfo {
       rocAuc: 1.0,
     };
   }
+  const cleanName = (rawModel || "Ensemble Classifier").split("(")[0].trim();
   return {
     name: rawModel || "Ensemble Classifier",
+    shortName: cleanName.length > 15 ? cleanName.slice(0, 15) : cleanName,
     family: "Machine Learning",
     type: "Supervised Classifier",
     badgeColor: "text-blue-700 bg-blue-50 border-blue-200",
@@ -1296,7 +1304,7 @@ function DashboardContent() {
                     </div>
 
                     {/* Quick Metric Telemetry Grid */}
-                    <div className="flex flex-wrap items-center gap-5 sm:gap-6 border-t lg:border-t-0 lg:border-l border-slate-200 pt-4 lg:pt-0 lg:pl-6 shrink-0">
+                    <div className="flex flex-wrap items-center gap-4 sm:gap-5 xl:gap-6 border-t lg:border-t-0 lg:border-l border-slate-200 pt-4 lg:pt-0 lg:pl-5 xl:pl-6 shrink-0">
                       <div>
                         <div className="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
                           Risk Score
@@ -1361,24 +1369,36 @@ function DashboardContent() {
                       </div>
 
                       {/* Metric 4: Active ML Classifier Model */}
-                      <div>
+                      <div className="min-w-0 max-w-[130px] sm:max-w-[155px] xl:max-w-[180px]">
                         <div className="flex items-center gap-1 text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
-                          <span>ML Model</span>
+                          <span className="truncate">ML Model</span>
                           <span
-                            className="cursor-help text-slate-400 hover:text-slate-600 transition-colors"
+                            className="cursor-help text-slate-400 hover:text-slate-600 transition-colors shrink-0"
                             title={`${activeModelMeta.name} (${activeModelMeta.family}) — ${activeModelMeta.description} Base benchmark accuracy: ${activeModelMeta.benchmarkAcc}.`}
                           >
                             <Info size={11} />
                           </span>
                         </div>
                         <div className="flex items-baseline gap-1 mt-0.5">
-                          <span className={`font-bold font-sans text-slate-800 tracking-tight ${activeModelMeta.name.length > 10 ? "text-xl sm:text-2xl" : "text-2xl"}`}>
-                            {activeModelMeta.name}
+                          <span
+                            className={`font-bold font-sans text-slate-800 tracking-tight leading-tight truncate block ${
+                              activeModelMeta.shortName.length > 13
+                                ? "text-base sm:text-lg"
+                                : activeModelMeta.shortName.length > 8
+                                ? "text-lg sm:text-xl"
+                                : "text-xl sm:text-2xl"
+                            }`}
+                            title={activeModelMeta.name}
+                          >
+                            {activeModelMeta.shortName}
                           </span>
                         </div>
-                        <div className="text-[10px] font-semibold text-blue-600 mt-0.5 flex items-center gap-1">
+                        <div
+                          className="text-[10px] font-semibold text-blue-600 mt-0.5 flex items-center gap-1 truncate"
+                          title={activeModelMeta.family}
+                        >
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-                          <span>{activeModelMeta.family}</span>
+                          <span className="truncate">{activeModelMeta.family}</span>
                         </div>
                       </div>
                     </div>
@@ -1459,9 +1479,12 @@ function DashboardContent() {
 
                         <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2">
                           <span>Model Accuracy &amp; Trade-off</span>
-                          <span className="text-[10px] font-medium text-blue-600 flex items-center gap-1">
+                          <span
+                            className="text-[10px] font-medium text-blue-600 flex items-center gap-1 max-w-[160px] truncate"
+                            title={`${activeModelMeta.name} (${activeModelMeta.family})`}
+                          >
                             <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" />
-                            {activeModelMeta.name}
+                            <span className="truncate">{activeModelMeta.shortName}</span>
                           </span>
                         </div>
 
@@ -1606,11 +1629,11 @@ function DashboardContent() {
 
                       {/* Footer */}
                       <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 mt-2 font-medium">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block" />
-                          <span>Classifier: <strong>{activeModelMeta.name}</strong></span>
+                        <span className="flex items-center gap-1.5 max-w-[220px] truncate" title={activeModelMeta.name}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block shrink-0" />
+                          <span className="truncate">Classifier: <strong>{activeModelMeta.shortName}</strong></span>
                         </span>
-                        <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                        <span className="text-emerald-600 font-semibold flex items-center gap-1 shrink-0">
                           <span>✓ Validated on Test Set</span>
                         </span>
                       </div>
