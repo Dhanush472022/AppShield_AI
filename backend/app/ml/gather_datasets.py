@@ -205,20 +205,21 @@ def harvest_playstore_benign_samples() -> List[dict]:
     return samples
 
 
-def generate_malware_threat_samples(count: int = 650) -> List[dict]:
+def generate_malware_threat_samples(count: int = 1000) -> List[dict]:
     """
-    Synthesize realistic threat vectors representing modern Android malware families:
+    Synthesize realistic threat vectors representing modern Android malware families & off-store apps:
     - Banking Trojans (Accessibility abuse, SMS forward, keylogging, overlay attacks)
     - Phishing Brand Clones (Fake PayPal / Fake GPay / Fake YONO)
-    - Predatory Loan Apps (Contact harvesting, aggressive blackmail permissions)
-    - Ransomware / Screen-lockers
-    - Adware / Background Click-fraud
+    - Sideloaded Mod APKs / Pirated Apps (GBWhatsApp, Spotify Mods, cracked games with MT Manager/Lucky Patcher)
+    - Clean Sideloaded Open-Source Apps (F-Droid, Signal, NewPipe, KeePassDX)
+    - Suspicious Adware & Grayware Tools
     """
-    logger.info(f"--- Phase 3: Generating Modern Malware & Threat Intelligence Vectors ({count} samples) ---")
+    logger.info(f"--- Phase 3: Generating Modern Malware & Off-Store Mod Threat Vectors ({count} samples) ---")
     samples = []
 
     # Category 1: Banking Trojans (e.g. SharkBot, Hook, Godfather, TeaBot) -> Label 2 (Fraudulent)
-    for _ in range(count // 3):
+    trojan_count = int(count * 0.25)
+    for _ in range(trojan_count):
         samples.append({
             "permission_risk": round(random.uniform(0.78, 1.0), 4),       # Demands Accessibility, BIND_NOTIFICATION, SMS
             "review_risk": round(random.uniform(0.55, 0.92), 4),           # Bot reviews / negative complaints
@@ -231,7 +232,8 @@ def generate_malware_threat_samples(count: int = 650) -> List[dict]:
         })
 
     # Category 2: Phishing Clones & Brand Impersonation -> Label 2 (Fraudulent)
-    for _ in range(count // 3):
+    clone_count = int(count * 0.20)
+    for _ in range(clone_count):
         samples.append({
             "permission_risk": round(random.uniform(0.60, 0.90), 4),
             "review_risk": round(random.uniform(0.65, 0.95), 4),
@@ -243,16 +245,48 @@ def generate_malware_threat_samples(count: int = 650) -> List[dict]:
             "label": 2,
         })
 
-    # Category 3: Suspicious Adware & Grayware Tools -> Label 1 (Suspicious)
-    for _ in range(count - (2 * (count // 3))):
+    # Category 3: Sideloaded Mod APKs & Illegal Repackaged Clones (GBWhatsApp, Spotify Mods, Cracked Games) -> Label 2 (Fraudulent)
+    mod_count = int(count * 0.25)
+    for _ in range(mod_count):
+        # 60% clone known brand icons, 40% use modified/custom artwork
+        is_icon_clone = random.random() < 0.60
+        icon_risk = round(random.uniform(0.82, 1.0), 4) if is_icon_clone else round(random.uniform(0.15, 0.40), 4)
+        samples.append({
+            "permission_risk": round(random.uniform(0.65, 0.96), 4),       # Dropper, overlay, intrusive device permissions
+            "review_risk": round(random.uniform(0.30, 0.45), 4),           # Missing store reviews default
+            "apk_static_risk": round(random.uniform(0.65, 0.95), 4),       # MT Manager, DexClassLoader, reflection, debuggable
+            "developer_risk": round(random.uniform(0.45, 0.75), 4),        # Unverified off-store publisher
+            "certificate_risk": round(random.uniform(0.70, 1.0), 4),       # Android Debug key / testkey / self-signed
+            "icon_similarity_risk": icon_risk,
+            "metadata_risk": round(random.uniform(0.40, 0.60), 4),         # Off-store unlisted distribution
+            "label": 2,
+        })
+
+    # Category 4: Clean Sideloaded Open-Source Apps (F-Droid, Signal, NewPipe, VLC) -> Label 0 (Safe)
+    clean_sideload_count = int(count * 0.15)
+    for _ in range(clean_sideload_count):
+        samples.append({
+            "permission_risk": round(random.uniform(0.05, 0.25), 4),       # Minimal, legitimate permissions
+            "review_risk": round(random.uniform(0.25, 0.35), 4),           # Neutral missing review score
+            "apk_static_risk": round(random.uniform(0.0, 0.15), 4),        # Clean bytecode, no mod toolchains
+            "developer_risk": round(random.uniform(0.25, 0.45), 4),        # Off-store, but no malicious indicators
+            "certificate_risk": round(random.uniform(0.25, 0.45), 4),      # Self-signed open source key (not debug/testkey)
+            "icon_similarity_risk": round(random.uniform(0.0, 0.10), 4),   # Original open-source artwork
+            "metadata_risk": round(random.uniform(0.30, 0.45), 4),         # Unlisted store presence
+            "label": 0,
+        })
+
+    # Category 5: Suspicious Adware & Grayware Sideloaded Tools -> Label 1 (Suspicious)
+    remaining = count - (trojan_count + clone_count + mod_count + clean_sideload_count)
+    for _ in range(max(1, remaining)):
         samples.append({
             "permission_risk": round(random.uniform(0.35, 0.65), 4),       # Unnecessary overlay / phone state
-            "review_risk": round(random.uniform(0.40, 0.70), 4),           # Polarized complaints about ads
-            "apk_static_risk": round(random.uniform(0.30, 0.60), 4),       # Aggressive ad SDKs
+            "review_risk": round(random.uniform(0.30, 0.55), 4),           # Polarized complaints or missing reviews
+            "apk_static_risk": round(random.uniform(0.35, 0.65), 4),       # Adware SDKs, light reflection
             "developer_risk": round(random.uniform(0.35, 0.65), 4),
-            "certificate_risk": round(random.uniform(0.20, 0.50), 4),
-            "icon_similarity_risk": round(random.uniform(0.20, 0.50), 4),
-            "metadata_risk": round(random.uniform(0.30, 0.60), 4),
+            "certificate_risk": round(random.uniform(0.30, 0.60), 4),
+            "icon_similarity_risk": round(random.uniform(0.15, 0.45), 4),
+            "metadata_risk": round(random.uniform(0.35, 0.55), 4),
             "label": 1,
         })
 
@@ -279,7 +313,7 @@ def run_pipeline():
         logger.warning(f"Play Store scraping encountered an error: {exc}")
 
     # 3. Generate Malware Threat Vectors
-    malware_samples = generate_malware_threat_samples(count=650)
+    malware_samples = generate_malware_threat_samples(count=1000)
 
     # 4. Merge into training_data.csv
     logger.info("--- Phase 4: Merging and Standardizing Combined Dataset ---")

@@ -101,12 +101,26 @@ def load_trusted_icon_db() -> Dict[str, np.ndarray]:
     return trusted_icon_db
 
 
+def _normalize_pkg_name(pkg: Optional[str]) -> str:
+    if not pkg:
+        return ""
+    p = str(pkg).lower().strip()
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        if p.endswith(ext):
+            p = p[:-len(ext)]
+    return p
+
+
 def _claimed_matches_reference(claimed_package_name: Optional[str], reference_label: Optional[str]) -> bool:
     if not claimed_package_name or not reference_label:
         return False
-    claimed = claimed_package_name.lower()
-    reference = Path(reference_label).stem.lower()
-    return claimed == reference or claimed in reference or reference in claimed
+    claimed = _normalize_pkg_name(claimed_package_name)
+    reference = _normalize_pkg_name(reference_label)
+    if claimed == reference:
+        return True
+    if claimed.startswith(f"{reference}.") or reference.startswith(f"{claimed}."):
+        return True
+    return False
 
 
 def analyze_icon(image_bytes: bytes, claimed_package_name: Optional[str] = None) -> Dict:

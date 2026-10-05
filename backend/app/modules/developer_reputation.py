@@ -53,10 +53,11 @@ def analyze_developer(developer_info: Dict) -> Dict:
 
     risk = min(1.0, risk)
     if not reasons:
-        if developer_info:
+        if developer_info and developer_info.get("name"):
             reasons.append("Developer information is limited, but no negative reputation signals were found.")
         else:
-            reasons.append("No developer reputation data available — defaulting to neutral risk.")
+            risk = 0.45
+            reasons.append("No verified developer identity or store registration on record (unverified third-party publisher).")
 
     return {
         "module": "developer_reputation",

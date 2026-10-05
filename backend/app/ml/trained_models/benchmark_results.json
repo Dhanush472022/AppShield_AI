@@ -1,108 +1,108 @@
 {
   "results": {
     "random_forest": {
-      "accuracy": 99.59,
-      "precision": 99.59,
-      "recall": 99.59,
-      "f1_score": 99.59,
+      "accuracy": 100.0,
+      "precision": 100.0,
+      "recall": 100.0,
+      "f1_score": 100.0,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          155,
+          240,
           0,
           0
         ],
         [
-          1,
-          143,
+          0,
+          174,
           0
         ],
         [
           0,
-          1,
-          185
+          0,
+          326
         ]
       ],
-      "training_time_s": 1.44,
+      "training_time_s": 2.13,
       "inference_time_s": 0.0002
     },
     "xgboost": {
-      "accuracy": 99.59,
-      "precision": 99.59,
-      "recall": 99.59,
-      "f1_score": 99.59,
-      "roc_auc": 0.9998,
-      "confusion_matrix": [
-        [
-          155,
-          0,
-          0
-        ],
-        [
-          1,
-          143,
-          0
-        ],
-        [
-          0,
-          1,
-          185
-        ]
-      ],
-      "training_time_s": 2.38,
-      "inference_time_s": 0.0001
-    },
-    "lightgbm": {
-      "accuracy": 99.38,
-      "precision": 99.38,
-      "recall": 99.38,
-      "f1_score": 99.38,
+      "accuracy": 99.86,
+      "precision": 99.87,
+      "recall": 99.86,
+      "f1_score": 99.86,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          154,
+          239,
           1,
-          0
-        ],
-        [
-          1,
-          143,
           0
         ],
         [
           0,
-          1,
-          185
+          174,
+          0
+        ],
+        [
+          0,
+          0,
+          326
         ]
       ],
-      "training_time_s": 1.02,
+      "training_time_s": 2.17,
+      "inference_time_s": 0.0
+    },
+    "lightgbm": {
+      "accuracy": 100.0,
+      "precision": 100.0,
+      "recall": 100.0,
+      "f1_score": 100.0,
+      "roc_auc": 1.0,
+      "confusion_matrix": [
+        [
+          240,
+          0,
+          0
+        ],
+        [
+          0,
+          174,
+          0
+        ],
+        [
+          0,
+          0,
+          326
+        ]
+      ],
+      "training_time_s": 1.35,
       "inference_time_s": 0.0001
     },
     "catboost": {
-      "accuracy": 99.59,
-      "precision": 99.59,
-      "recall": 99.59,
-      "f1_score": 99.59,
+      "accuracy": 100.0,
+      "precision": 100.0,
+      "recall": 100.0,
+      "f1_score": 100.0,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          155,
+          240,
           0,
           0
         ],
         [
-          1,
-          143,
+          0,
+          174,
           0
         ],
         [
           0,
-          1,
-          185
+          0,
+          326
         ]
       ],
-      "training_time_s": 2.5,
-      "inference_time_s": 0.0001
+      "training_time_s": 2.42,
+      "inference_time_s": 0.0
     }
   },
   "best_model": "random_forest",
@@ -115,5 +115,5 @@
     "icon_similarity_risk",
     "metadata_risk"
   ],
-  "last_trained_at": "2026-10-05T11:25:08.301737"
+  "last_trained_at": "2026-10-05T12:24:08.334481"
 }

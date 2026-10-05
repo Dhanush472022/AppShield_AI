@@ -12,6 +12,12 @@ TRUSTED_FINGERPRINTS: Dict[str, str] = {
 }
 
 
+DEBUG_OR_MOD_SIGNERS = [
+    "android debug", "cn=android debug", "testkey", "cn=testkey",
+    "apktool", "mt manager", "np manager", "dex2jar"
+]
+
+
 def analyze_certificate(cert_info: Dict) -> Dict:
     """
     cert_info expected shape:
@@ -21,6 +27,7 @@ def analyze_certificate(cert_info: Dict) -> Dict:
     }
     """
     fingerprint = cert_info.get("sha256_fingerprint", "")
+    issuer = str(cert_info.get("issuer", "")).lower()
     risk = 0.0
     reasons = []
 
@@ -32,12 +39,21 @@ def analyze_certificate(cert_info: Dict) -> Dict:
             "reasons": [f"Signed with a known trusted certificate ({TRUSTED_FINGERPRINTS[fingerprint]})."],
         }
 
-    if cert_info.get("self_signed", True):
-        risk += 0.4
-        reasons.append("App is signed with a self-signed / untrusted certificate.")
+    # Detect Android Debug / Testkey / Mod APK signing certificates
+    is_debug_cert = any(sig in issuer for sig in DEBUG_OR_MOD_SIGNERS)
+    if is_debug_cert:
+        risk += 0.85
+        reasons.append(
+            f"Signed with an unofficial Debug / Testkey certificate ('{cert_info.get('issuer')}'). "
+            "This is a definitive indicator of an unofficial, repackaged, or modded APK."
+        )
+
+    if cert_info.get("self_signed", True) and not is_debug_cert:
+        risk += 0.40
+        reasons.append("App is signed with an untrusted, self-signed publisher certificate.")
 
     if cert_info.get("validity_years", 25) < 5:
-        risk += 0.2
+        risk += 0.20
         reasons.append("Certificate validity period is unusually short.")
 
     weak_algos = {"MD5withRSA", "SHA1withRSA"}
@@ -45,12 +61,17 @@ def analyze_certificate(cert_info: Dict) -> Dict:
         risk += 0.25
         reasons.append(f"Uses a weak/deprecated signature algorithm ({cert_info.get('signature_algorithm')}).")
 
-    risk = min(1.0, risk if reasons else 0.5)
+    if not cert_info:
+        risk = 0.45
+        reasons.append("No cryptographic certificate available — publisher provenance cannot be verified.")
+
+    risk = min(1.0, max(risk, 0.40 if not reasons else risk))
     if not reasons:
         reasons.append("Certificate does not match any known trusted publisher — treated as unverified.")
 
     return {
         "module": "certificate_analysis",
         "score": round(risk, 4),
+        "is_debug_cert": is_debug_cert,
         "reasons": reasons,
     }

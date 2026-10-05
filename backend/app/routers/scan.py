@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 from app.schemas.scan_schemas import ScanRequest
 from app.modules.permission_analysis import analyze_permissions
 from app.modules.review_analysis import analyze_reviews
-from app.modules.apk_static_analysis import analyze_apk_static
+from app.modules.apk_static_analysis import analyze_apk_static, SUSPICIOUS_API_CALLS, MOD_FRAMEWORK_SIGNATURES
 from app.modules.developer_reputation import analyze_developer
 from app.modules.certificate_analysis import analyze_certificate
 from app.modules.icon_similarity import analyze_icon
@@ -339,6 +339,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
         # Limits to first 2 dex files and avoids heavy lowercasing copies
         try:
             found_apis = set()
+            found_mods = set()
             uses_reflection = False
             dex_count = 0
             
@@ -353,6 +354,10 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
                     if call.encode("utf-8") in dex_bytes:
                         found_apis.add(call)
 
+                for mod_sig in MOD_FRAMEWORK_SIGNATURES:
+                    if mod_sig.encode("utf-8") in dex_bytes:
+                        found_mods.add(mod_sig)
+
                 if not uses_reflection:
                     if (
                         b"reflect" in dex_bytes
@@ -364,6 +369,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
                         uses_reflection = True
 
             manifest_data["api_calls"] = list(found_apis)
+            manifest_data["mod_signatures"] = list(found_mods)
             manifest_data["uses_reflection"] = uses_reflection
         except Exception as dex_err:
             logger.warning(f"Fast DEX string scan warning: {dex_err}")

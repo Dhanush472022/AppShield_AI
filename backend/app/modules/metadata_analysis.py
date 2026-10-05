@@ -55,8 +55,13 @@ def analyze_metadata(metadata: Dict) -> Dict:
         reasons.append("App size is unusually small for its declared functionality.")
 
     if days_since_last_update > 730:
-        risk += 0.1
+        risk += 0.10
         reasons.append("App has not been updated in over 2 years.")
+
+    has_store_metrics = downloads > 0 or rating_count > 0 or metadata.get("rating") is not None
+    if not has_store_metrics and not reasons:
+        risk = 0.40
+        reasons.append("App has no public store listing, install metrics, or verified user reviews (sideloaded / off-store distribution).")
 
     risk = min(1.0, risk)
     if not reasons:

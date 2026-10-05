@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 import joblib
 import numpy as np
+import pandas as pd
 
 from app.config import settings
 from app.fusion.fusion_engine import FEATURE_ORDER
@@ -73,7 +74,7 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
                        Produces highly confident, calibrated predictions with minimal variance.
     model_name=str  -> Research Mode: tests the specific selected model (e.g. random_forest, xgboost, lightgbm, catboost).
     """
-    vector = np.array([[feature_dict[k] for k in FEATURE_ORDER]])
+    vector = pd.DataFrame([[feature_dict[k] for k in FEATURE_ORDER]], columns=FEATURE_ORDER)
 
     if model_name and model_name not in ("ensemble", "all", "auto"):
         # Specific model requested (Research Mode)
