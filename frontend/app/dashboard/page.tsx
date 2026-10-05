@@ -1797,38 +1797,49 @@ function DashboardContent() {
                     </div>
 
                     {/* Card 3: Visual & Interface Preview */}
-                    <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-card flex flex-col justify-between">
-                      <div>
+                    <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-card flex flex-col justify-between min-w-0 overflow-hidden">
+                      <div className="min-w-0 w-full">
                         <div className="flex items-center justify-between mb-3">
                           <h3 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
                             {viewMode === "simple" ? "Screenshots & Visuals" : "Decompiled UI Frames"}
                           </h3>
                           <span className="text-[11px] text-slate-400 font-mono">
                             {viewMode === "simple"
-                              ? (activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Preview(s)` : "No Images")
-                              : "Visual OCR"}
+                              ? (activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Frames` : "No Images")
+                              : (activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Frames (OCR)` : "Visual OCR")}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-center gap-2 my-1">
-                          {activeScan.screenshots && activeScan.screenshots.length > 0 ? (
-                            activeScan.screenshots.slice(0, 3).map((shot: string, sIdx: number) => (
-                              <div
-                                key={sIdx}
-                                onClick={() => setLightboxImage(shot)}
-                                className="w-16 h-24 rounded-lg overflow-hidden border border-slate-200 cursor-pointer hover:border-blue-500 transition-colors shadow-2xs"
-                              >
-                                <img src={shot} alt="" className="w-full h-full object-cover" />
-                              </div>
-                            ))
-                          ) : (
-                            <div className="w-full py-4 flex flex-col items-center justify-center text-slate-400 text-xs">
-                              <Smartphone className="w-6 h-6 text-slate-300 mb-1" />
-                              <span className="text-[11px] font-medium text-slate-600">No preview frames captured</span>
-                              <span className="text-[10px] text-slate-400 mt-0.5">Sideloaded APKs don&apos;t always include store images</span>
+                        {activeScan.screenshots && activeScan.screenshots.length > 0 ? (
+                          <div className="relative w-full min-w-0">
+                            <div className="flex items-center gap-2.5 overflow-x-auto overflow-y-hidden max-w-full py-1 pb-2 scrollbar-thin scrollbar-thumb-slate-200 hover:scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x">
+                              {activeScan.screenshots.map((shot: string, sIdx: number) => (
+                                <div
+                                  key={sIdx}
+                                  onClick={() => setLightboxImage(shot)}
+                                  className="w-20 h-32 rounded-lg overflow-hidden border border-slate-200/90 shrink-0 cursor-pointer hover:border-blue-500 hover:shadow-md transition-all shadow-2xs snap-start group relative bg-slate-50"
+                                  title={`Screenshot ${sIdx + 1} of ${activeScan.screenshots?.length || 0} (Click to enlarge)`}
+                                >
+                                  <img
+                                    src={shot}
+                                    alt={`Preview ${sIdx + 1}`}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                    loading="lazy"
+                                  />
+                                  <span className="absolute bottom-1 right-1 bg-black/60 backdrop-blur-2xs text-white text-[8px] font-mono px-1 py-0.2 rounded opacity-80">
+                                    {sIdx + 1}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        ) : (
+                          <div className="w-full py-6 flex flex-col items-center justify-center text-slate-400 text-xs">
+                            <Smartphone className="w-6 h-6 text-slate-300 mb-1" />
+                            <span className="text-[11px] font-medium text-slate-600">No preview frames captured</span>
+                            <span className="text-[10px] text-slate-400 mt-0.5">Sideloaded APKs don&apos;t always include store images</span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 mt-3">
