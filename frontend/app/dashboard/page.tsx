@@ -370,7 +370,7 @@ function processModuleScores(scan?: ScanResult | null): ProcessedModule[] {
       technicalName: "Permissions Analysis",
       score: effectivePermScore,
       statusText: isPermOverride ? "Critical dangerous permissions on unofficial package" : permScore <= 25 ? "Privileges within standard thresholds" : permScore <= 60 ? "Elevated permission access requested" : "Critical dangerous permissions flagged",
-      simpleStatus: isPermOverride ? "🚨 Dangerous access requested by unofficial app (can intercept OTPs or draw overlays)" : permScore <= 25 ? "Requests normal, standard permissions" : permScore <= 60 ? "Asks for sensitive access (e.g. Contacts, Camera)" : "Asks for dangerous access that could compromise privacy",
+      simpleStatus: isPermOverride ? "Dangerous access requested by unofficial app (can intercept OTPs or draw overlays)" : permScore <= 25 ? "Requests normal, standard permissions" : permScore <= 60 ? "Asks for sensitive access (e.g. Contacts, Camera)" : "Asks for dangerous access that could compromise privacy",
       statusBadge: isPermOverride ? "risk" : getBadge(permScore),
       icon: <Lock className="w-4 h-4 text-blue-600" />,
       reasons: rawPermReasons,
@@ -1868,11 +1868,16 @@ function DashboardContent() {
                           : isCardCaution
                           ? "bg-amber-50 text-amber-700 border-amber-200/70"
                           : "bg-rose-50 text-rose-700 border-rose-200/70";
-                        const badgeLabel = isCardSafe
-                          ? "✓ Safe"
+                        const badgeEmoji = isCardSafe
+                          ? "✅"
                           : isCardCaution
-                          ? "⚠️ Caution"
-                          : "🚨 Risk";
+                          ? "⚠️"
+                          : "🚨";
+                        const badgeTitle = isCardSafe
+                          ? "Safe"
+                          : isCardCaution
+                          ? "Caution"
+                          : "High Risk";
 
                         return (
                           <div
@@ -1890,8 +1895,11 @@ function DashboardContent() {
                                     {viewMode === "simple" ? mod.name : mod.technicalName}
                                   </span>
                                 </div>
-                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${badgeStyle}`}>
-                                  {viewMode === "simple" ? badgeLabel : `${mod.score}/100`}
+                                <span
+                                  className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-md border text-xs cursor-help select-none shrink-0 ${badgeStyle}`}
+                                  title={viewMode === "simple" ? badgeTitle : `Score: ${mod.score}/100 (${badgeTitle})`}
+                                >
+                                  {viewMode === "simple" ? badgeEmoji : `${mod.score}/100`}
                                 </span>
                               </div>
 
@@ -2089,19 +2097,26 @@ function DashboardContent() {
                     <div className="flex items-center gap-2">
                       <h3 className="text-sm font-bold text-slate-900">{selectedModule.name}</h3>
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                        className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-md border text-xs cursor-help select-none shrink-0 ${
                           selectedModule.statusBadge === "safe"
                             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                             : selectedModule.statusBadge === "caution"
                             ? "bg-amber-50 text-amber-700 border-amber-200"
                             : "bg-rose-50 text-rose-700 border-rose-200"
                         }`}
+                        title={
+                          selectedModule.statusBadge === "safe"
+                            ? "Safe"
+                            : selectedModule.statusBadge === "caution"
+                            ? "Caution"
+                            : "High Risk"
+                        }
                       >
                         {selectedModule.statusBadge === "safe"
-                          ? "✓ Safe"
+                          ? "✅"
                           : selectedModule.statusBadge === "caution"
-                          ? "⚠️ Caution Required"
-                          : "🚨 High Risk"}
+                          ? "⚠️"
+                          : "🚨"}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">{selectedModule.simpleStatus}</p>
