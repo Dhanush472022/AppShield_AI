@@ -236,9 +236,7 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
       badge: "Danger: Do Not Install",
       badgeLevel: "danger",
       badgeColor: "bg-rose-50 text-rose-800 border-rose-200/80",
-      summary: scan.critical_override_reason || (
-        "This is an unofficial or modified app (such as GBWhatsApp) requesting dangerous device permissions. Even if other ratings seem average, granting high-privilege access to an unverified app creates an immediate danger to your privacy, chats, and banking security."
-      ),
+      summary: "Unofficial app requesting dangerous permissions that bypass Google Play security controls.",
       advice: "Do not install this app. Unofficial modified apps bypass Google Play security checks and can steal your chats, intercept bank OTPs, or secretly install malware. Use only the official verified app from Google Play.",
       reasons: reasonsList,
       isCriticalOverride: true,
@@ -1578,26 +1576,21 @@ function DashboardContent() {
                           {humanVerdict.title}
                         </h4>
 
-                        {humanVerdict.isCriticalOverride && (
-                          <div className="my-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-start gap-2">
-                            <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                            <div>
-                              <span className="font-bold text-rose-950 block text-[11px]">
-                                Critical Threat: High-Risk Permission Override
-                              </span>
-                              <span className="text-[11px] text-rose-800 leading-snug">
-                                Even if overall metrics average out to moderate, requesting dangerous permissions on an unofficial or modified app creates an immediate security hazard.
-                              </span>
-                            </div>
+                        {humanVerdict.isCriticalOverride ? (
+                          <div className="my-2 px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-900 flex items-center gap-2">
+                            <ShieldAlert className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span className="text-[11px] text-rose-800 leading-snug">
+                              <strong className="font-semibold text-rose-950">High-Risk Permission Override:</strong> Unofficial app requests dangerous device privileges.
+                            </span>
                           </div>
+                        ) : (
+                          <p className="text-xs text-slate-600 leading-relaxed my-2 line-clamp-2">
+                            {humanVerdict.summary}
+                          </p>
                         )}
 
-                        <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                          {humanVerdict.summary}
-                        </p>
-
                         {/* Plain English Key Findings */}
-                        <div className="space-y-1.5 mb-3">
+                        <div className="space-y-1.5 my-2">
                           {humanVerdict.reasons.slice(0, 2).map((r, rIdx) => (
                             <div key={rIdx} className="flex items-start gap-2 text-[11px] text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-100">
                               <span className="text-blue-600 font-bold shrink-0 leading-tight">•</span>
