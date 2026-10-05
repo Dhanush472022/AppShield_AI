@@ -30,7 +30,7 @@ from app.ml import model_registry
 from app.ml.explain import explain_with_shap, explain_fallback, build_flag_reasons
 from app.utils.playstore_scraper import fetch_play_store_metadata
 from app.utils.apk_downloader import download_apk, sha256_of_file, cleanup, purge_old_temp_apks
-from app.db.mongo import scans_collection
+from app.db.mongo import scans_collection, reports_collection
 from app.config import settings
 from app.routers.auth import get_optional_user
 
@@ -212,7 +212,21 @@ DEFAULT_BASELINE_SCANS = [
 
 def _load_recent_scans():
     global _RECENT_SCANS
-    admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
+    # 1. Primary source: Load active scan records directly from MongoDB Atlas
+    try:
+        atlas_docs = list(scans_collection.find({}, {"_id": 0}))
+        if atlas_docs:
+            _RECENT_SCANS = {sc["scan_id"]: sc for sc in atlas_docs if sc.get("scan_id")}
+            logger.info(f"Loaded {len(_RECENT_SCANS)} active scans directly from MongoDB Atlas.")
+            return
+        elif _RECENT_SCANS_FILE.exists():
+            # If Atlas is connected but has 0 records because the user deleted them, leave it empty
+            _RECENT_SCANS = {}
+            return
+    except Exception as exc:
+        logger.debug(f"Could not load scans from MongoDB Atlas: {exc}")
+
+    # 2. Disk fallback only when MongoDB is offline
     try:
         if _RECENT_SCANS_FILE.exists():
             data = json.loads(_RECENT_SCANS_FILE.read_text(encoding="utf-8"))
@@ -220,25 +234,6 @@ def _load_recent_scans():
                 _RECENT_SCANS = data
     except Exception as e:
         logger.warning(f"Could not load recent scans from file: {e}")
-
-    if not _RECENT_SCANS:
-        for sc in DEFAULT_BASELINE_SCANS:
-            _RECENT_SCANS[sc["scan_id"]] = sc
-
-    # Ensure valid user_email, user_id, and sync to MongoDB
-    try:
-        for sid, sc in list(_RECENT_SCANS.items()):
-            cur_email = str(sc.get("user_email") or "")
-            if not cur_email or "@" not in cur_email or cur_email == "admin":
-                sc["user_email"] = admin_email
-                sc["scanned_by"] = admin_email
-            if not sc.get("user_id"):
-                sc["user_id"] = "usr_admin_001"
-            clean_item = {k: v for k, v in sc.items() if k != "_id"}
-            scans_collection.replace_one({"scan_id": sid}, clean_item, upsert=True)
-        logger.info(f"Loaded and synced {len(_RECENT_SCANS)} scans into MongoDB with user {admin_email}.")
-    except Exception as exc:
-        logger.warning(f"Could not sync loaded scans to MongoDB: {exc}")
 
 
 _load_recent_scans()
@@ -570,10 +565,12 @@ def run_pipeline(
     _save_scan_to_cache(scan_id, report)
 
     try:
-        scans_collection.replace_one({"scan_id": scan_id}, {k: v for k, v in report.items() if k != "_id"}, upsert=True)
-        logger.info(f"Persisted scan dossier {scan_id} ({report.get('app_name')}) to MongoDB scans collection for user {user_email}.")
+        clean_doc = {k: v for k, v in report.items() if k != "_id"}
+        scans_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
+        reports_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
+        logger.info(f"MongoDB Atlas: Persisted scan dossier {scan_id} ({report.get('app_name')}) for user {user_email}.")
     except Exception as exc:
-        logger.warning(f"Failed to persist scan to MongoDB: {exc}")
+        logger.warning(f"Failed to persist scan to MongoDB Atlas: {exc}")
     return report
 
 
@@ -1022,7 +1019,7 @@ def scan_history(
 
 @router.delete("/history")
 def clear_all_scans():
-    """Clear all scan records from MongoDB and disk cache."""
+    """Clear all scan records from MongoDB Atlas and disk cache."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
     _RECENT_SCANS.clear()
     DEFAULT_BASELINE_SCANS = []
@@ -1032,10 +1029,12 @@ def clear_all_scans():
     except Exception as e:
         logger.warning(f"Could not clear recent scans file: {e}")
     try:
-        scans_collection.delete_many({})
+        s_res = scans_collection.delete_many({})
+        r_res = reports_collection.delete_many({})
+        logger.info(f"MongoDB Atlas: Cleared {s_res.deleted_count} scans and {r_res.deleted_count} reports.")
     except Exception as e:
         logger.warning(f"Could not clear MongoDB scans: {e}")
-    return {"status": "ok", "message": "All scan records and caches cleared successfully."}
+    return {"status": "ok", "message": "All scan records and caches cleared successfully from Atlas."}
 
 
 class BatchDeleteRequest(BaseModel):
@@ -1044,7 +1043,7 @@ class BatchDeleteRequest(BaseModel):
 
 @router.post("/delete-batch")
 def delete_scans_batch(req: BatchDeleteRequest):
-    """Delete multiple scan records by IDs from MongoDB and disk cache."""
+    """Delete multiple scan records by IDs from MongoDB Atlas and disk cache."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
     deleted_ids = []
     scan_ids_set = set(req.scan_ids)
@@ -1055,10 +1054,13 @@ def delete_scans_batch(req: BatchDeleteRequest):
     DEFAULT_BASELINE_SCANS = [sc for sc in DEFAULT_BASELINE_SCANS if sc.get("scan_id") not in scan_ids_set]
     deleted_count = 0
     try:
-        res = scans_collection.delete_many({"scan_id": {"$in": req.scan_ids}})
-        deleted_count = res.deleted_count
+        query = {"$or": [{"scan_id": {"$in": req.scan_ids}}, {"id": {"$in": req.scan_ids}}]}
+        s_res = scans_collection.delete_many(query)
+        reports_collection.delete_many(query)
+        deleted_count = s_res.deleted_count
+        logger.info(f"MongoDB Atlas: Batch deleted {deleted_count} records for IDs {req.scan_ids}.")
     except Exception as e:
-        logger.warning(f"Could not batch delete from MongoDB: {e}")
+        logger.warning(f"Could not batch delete from MongoDB Atlas: {e}")
     try:
         _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
         serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
@@ -1070,7 +1072,7 @@ def delete_scans_batch(req: BatchDeleteRequest):
 
 @router.delete("/{scan_id}")
 def delete_scan(scan_id: str):
-    """Delete a single scan record by ID from MongoDB and disk cache."""
+    """Delete a single scan record by ID from MongoDB Atlas and disk cache."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
     found = False
     if scan_id in _RECENT_SCANS:
@@ -1078,11 +1080,14 @@ def delete_scan(scan_id: str):
         found = True
     DEFAULT_BASELINE_SCANS = [sc for sc in DEFAULT_BASELINE_SCANS if sc.get("scan_id") != scan_id]
     try:
-        res = scans_collection.delete_one({"scan_id": scan_id})
-        if res.deleted_count > 0:
+        query = {"$or": [{"scan_id": scan_id}, {"id": scan_id}]}
+        s_res = scans_collection.delete_many(query)
+        reports_collection.delete_many(query)
+        if s_res.deleted_count > 0:
             found = True
+            logger.info(f"MongoDB Atlas: Successfully deleted scan {scan_id} (count: {s_res.deleted_count}).")
     except Exception as e:
-        logger.warning(f"Could not delete scan from MongoDB: {e}")
+        logger.warning(f"Could not delete scan from MongoDB Atlas: {e}")
     try:
         _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
         serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
