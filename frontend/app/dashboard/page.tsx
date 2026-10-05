@@ -617,6 +617,7 @@ function DashboardContent() {
   const [isScanningBackend, setIsScanningBackend] = useState<boolean>(false);
   const [scanStatusMessage, setScanStatusMessage] = useState<string>("");
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
+  const [screenshotGridRows, setScreenshotGridRows] = useState<2 | 3>(2);
   const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null);
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"simple" | "technical">("simple");
@@ -1798,26 +1799,64 @@ function DashboardContent() {
 
                     {/* Card 3: Visual & Interface Preview */}
                     <div className="bg-white border border-slate-200/90 rounded-xl p-5 shadow-card flex flex-col justify-between min-w-0 overflow-hidden">
-                      <div className="min-w-0 w-full">
-                        <div className="flex items-center justify-between mb-3">
+                      <div className="min-w-0 w-full flex-1 flex flex-col justify-between">
+                        <div className="flex items-center justify-between mb-2">
                           <h3 className="text-xs font-bold text-slate-900 uppercase font-mono tracking-wider">
                             {viewMode === "simple" ? "Screenshots & Visuals" : "Decompiled UI Frames"}
                           </h3>
-                          <span className="text-[11px] text-slate-400 font-mono">
-                            {viewMode === "simple"
-                              ? (activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Frames` : "No Images")
-                              : (activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Frames (OCR)` : "Visual OCR")}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            {activeScan.screenshots && activeScan.screenshots.length >= 6 && (
+                              <div className="inline-flex rounded-md bg-slate-100 p-0.5 border border-slate-200/80 text-[10px] font-mono">
+                                <button
+                                  type="button"
+                                  onClick={() => setScreenshotGridRows(2)}
+                                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                                    screenshotGridRows === 2 ? "bg-white font-bold text-blue-600 shadow-2xs" : "text-slate-500 hover:text-slate-800"
+                                  }`}
+                                  title="3×2 Grid: 6 frames visible at a time"
+                                >
+                                  3×2
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setScreenshotGridRows(3)}
+                                  className={`px-1.5 py-0.5 rounded transition-colors ${
+                                    screenshotGridRows === 3 ? "bg-white font-bold text-blue-600 shadow-2xs" : "text-slate-500 hover:text-slate-800"
+                                  }`}
+                                  title="3×3 Grid: 9 frames visible at a time"
+                                >
+                                  3×3
+                                </button>
+                              </div>
+                            )}
+                            <span className="text-[11px] text-slate-400 font-mono">
+                              {activeScan.screenshots && activeScan.screenshots.length > 0 ? `${activeScan.screenshots.length} Frames` : "No Images"}
+                            </span>
+                          </div>
                         </div>
 
                         {activeScan.screenshots && activeScan.screenshots.length > 0 ? (
-                          <div className="relative w-full min-w-0">
-                            <div className="flex items-center gap-2.5 overflow-x-auto overflow-y-hidden max-w-full py-1 pb-2 scrollbar-thin scrollbar-thumb-slate-200 hover:scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x">
+                          <div className="relative w-full min-w-0 my-auto py-1">
+                            <div
+                              className={`grid gap-2 overflow-x-auto overflow-y-hidden max-w-full pb-2 scrollbar-thin scrollbar-thumb-slate-200 hover:scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x ${
+                                screenshotGridRows === 3 && activeScan.screenshots.length >= 6
+                                  ? "grid-rows-3 grid-flow-col auto-cols-max"
+                                  : activeScan.screenshots.length >= 4
+                                  ? "grid-rows-2 grid-flow-col auto-cols-max"
+                                  : "grid-rows-1 grid-flow-col auto-cols-max"
+                              }`}
+                            >
                               {activeScan.screenshots.map((shot: string, sIdx: number) => (
                                 <div
                                   key={sIdx}
                                   onClick={() => setLightboxImage(shot)}
-                                  className="w-20 h-32 rounded-lg overflow-hidden border border-slate-200/90 shrink-0 cursor-pointer hover:border-blue-500 hover:shadow-md transition-all shadow-2xs snap-start group relative bg-slate-50"
+                                  className={`${
+                                    screenshotGridRows === 3 && (activeScan.screenshots?.length ?? 0) >= 6
+                                      ? "w-[72px] h-[92px] sm:w-[80px] sm:h-[100px]"
+                                      : (activeScan.screenshots?.length ?? 0) >= 4
+                                      ? "w-20 h-28 sm:w-24 sm:h-30"
+                                      : "w-24 h-36"
+                                  } rounded-lg overflow-hidden border border-slate-200/90 shrink-0 cursor-pointer hover:border-blue-500 hover:shadow-md transition-all shadow-2xs snap-start group relative bg-slate-50`}
                                   title={`Screenshot ${sIdx + 1} of ${activeScan.screenshots?.length || 0} (Click to enlarge)`}
                                 >
                                   <img
@@ -1834,7 +1873,7 @@ function DashboardContent() {
                             </div>
                           </div>
                         ) : (
-                          <div className="w-full py-6 flex flex-col items-center justify-center text-slate-400 text-xs">
+                          <div className="w-full py-8 flex flex-col items-center justify-center text-slate-400 text-xs my-auto">
                             <Smartphone className="w-6 h-6 text-slate-300 mb-1" />
                             <span className="text-[11px] font-medium text-slate-600">No preview frames captured</span>
                             <span className="text-[10px] text-slate-400 mt-0.5">Sideloaded APKs don&apos;t always include store images</span>
