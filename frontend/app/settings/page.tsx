@@ -614,7 +614,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between">
                   <span className="text-slate-500">Persistence Store</span>
-                  <span className="text-emerald-700 font-mono text-[11px] font-semibold">mongodb://localhost:27017/users</span>
+                  <span className="text-emerald-700 font-mono text-[11px] font-semibold">MongoDB / users</span>
                 </div>
               </div>
             </div>

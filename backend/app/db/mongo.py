@@ -8,16 +8,105 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-_client = MongoClient(settings.MONGO_URL, serverSelectionTimeoutMS=2000)
-mongo_db = _client[settings.MONGO_DB]
 
-scans_collection = mongo_db["scans"]
-reports_collection = mongo_db["reports"]
-users_collection = mongo_db["users"]
+class _DummyCollection:
+    def __init__(self, name: str):
+        self.name = name
+
+    def find_one(self, *args, **kwargs):
+        return None
+
+    def find(self, *args, **kwargs):
+        class _Cursor:
+            def sort(self, *args, **kwargs):
+                return self
+            def limit(self, *args, **kwargs):
+                return self
+            def __iter__(self):
+                return iter([])
+        return _Cursor()
+
+    def replace_one(self, *args, **kwargs):
+        return None
+
+    def update_one(self, *args, **kwargs):
+        return None
+
+    def insert_one(self, *args, **kwargs):
+        return None
+
+    def delete_one(self, *args, **kwargs):
+        return None
+
+    def delete_many(self, *args, **kwargs):
+        return None
+
+    def create_index(self, *args, **kwargs):
+        return None
+
+    def count_documents(self, *args, **kwargs):
+        return 0
+
+
+class _DummyDB:
+    def __getitem__(self, item):
+        return _DummyCollection(str(item))
+
+    def list_collection_names(self):
+        return []
+
+    def create_collection(self, name):
+        return _DummyCollection(name)
+
+
+def _is_placeholder_url(url: str) -> bool:
+    if not url:
+        return True
+    return "<username>" in url or "<password>" in url or "<cluster-address>" in url or "<" in url
+
+
+def _get_mongo_client():
+    if _is_placeholder_url(settings.MONGO_URL):
+        logger.info(
+            "MongoDB Atlas: MONGO_URL in backend/.env contains placeholder '<username>:<password>'. "
+            "Please paste your real Atlas connection string to connect."
+        )
+        return None
+
+    kwargs = {"serverSelectionTimeoutMS": 5000}
+    url_lower = settings.MONGO_URL.lower()
+    if "mongodb+srv://" in url_lower or "ssl=true" in url_lower or "tls=true" in url_lower:
+        try:
+            import certifi
+            kwargs["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+    try:
+        client = MongoClient(settings.MONGO_URL, **kwargs)
+        return client
+    except Exception as exc:
+        logger.warning(f"Could not initialize MongoDB client ({settings.MONGO_URL}): {exc}")
+        return None
+
+
+_client = _get_mongo_client()
+
+if _client:
+    mongo_db = _client[settings.MONGO_DB]
+    scans_collection = mongo_db["scans"]
+    reports_collection = mongo_db["reports"]
+    users_collection = mongo_db["users"]
+else:
+    mongo_db = _DummyDB()
+    scans_collection = _DummyCollection("scans")
+    reports_collection = _DummyCollection("reports")
+    users_collection = _DummyCollection("users")
 
 
 def ping_mongo() -> bool:
     """Test connection to MongoDB server."""
+    if not _client:
+        return False
     try:
         _client.admin.command("ping")
         return True

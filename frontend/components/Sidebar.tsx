@@ -277,7 +277,7 @@ export default function Sidebar() {
                   isMongoOnline ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
                 )}
               />
-              <span className="text-slate-500 text-[10px]">Mongo 27017</span>
+              <span className="text-slate-500 text-[10px]">MongoDB</span>
             </div>
             <span
               className={clsx(
