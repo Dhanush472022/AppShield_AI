@@ -307,7 +307,8 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
                 f"🤖 **AI Check for {app_name}**\n\n"
                 f"• **AI Verdict**: **{prediction}** ({confidence}% Certainty)\n"
                 f"• **Safety Rating**: **{trust_score}/100** (Risk: {score}/100)\n"
-                f"• **How it works**: 4 independent AI security models (Random Forest, XGBoost, LightGBM, CatBoost) each cast an equal 25% vote.\n\n"
+                f"• **ML Model**: **Ensemble (RF + XGB + LGBM + CatBoost)**\n"
+                f"• **How it works**: Analyzed by an Ensemble of 4 AI security models (Random Forest + XGBoost + LightGBM + CatBoost).\n\n"
                 f"💡 **Takeaway:** " + (
                     "Security Guardrail enforced: Unofficial app with dangerous permissions is classified as High Risk."
                     if is_override else

@@ -109,7 +109,7 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
             rf = load_model("random_forest")
             proba = rf.predict_proba(vector)[0]
 
-        used_model_name = "ensemble (25% RF + 25% XGB + 25% LGBM + 25% CatBoost)"
+        used_model_name = "Ensemble (RF + XGB + LGBM + CatBoost)"
 
     pred_class = int(np.argmax(proba))
     confidence = round(float(proba[pred_class]) * 100, 1)

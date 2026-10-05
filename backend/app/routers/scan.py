@@ -216,7 +216,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 8,
         "prediction": "Fraudulent",
         "confidence": 98.4,
-        "model_used": "ensemble (25% RF + 25% XGB + 25% LGBM + 25% CatBoost)",
+        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
         "class_probabilities": {"Safe": 0.5, "Suspicious": 7.5, "Fraudulent": 92.0},
         "scanned_at": "2025-05-24T12:00:00Z",
         "status": "Completed",
