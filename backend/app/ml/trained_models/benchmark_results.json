@@ -1,111 +1,111 @@
 {
   "results": {
     "random_forest": {
-      "accuracy": 100.0,
-      "precision": 100.0,
-      "recall": 100.0,
-      "f1_score": 100.0,
-      "roc_auc": 1.0,
-      "confusion_matrix": [
-        [
-          240,
-          0,
-          0
-        ],
-        [
-          0,
-          174,
-          0
-        ],
-        [
-          0,
-          0,
-          326
-        ]
-      ],
-      "training_time_s": 2.13,
-      "inference_time_s": 0.0002
-    },
-    "xgboost": {
       "accuracy": 99.86,
-      "precision": 99.87,
+      "precision": 99.86,
       "recall": 99.86,
       "f1_score": 99.86,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          239,
-          1,
+          354,
+          0,
           0
         ],
         [
           0,
-          174,
-          0
+          254,
+          2
         ],
         [
           0,
           0,
-          326
+          841
         ]
       ],
-      "training_time_s": 2.17,
+      "training_time_s": 4.98,
+      "inference_time_s": 0.0001
+    },
+    "xgboost": {
+      "accuracy": 99.79,
+      "precision": 99.79,
+      "recall": 99.79,
+      "f1_score": 99.79,
+      "roc_auc": 1.0,
+      "confusion_matrix": [
+        [
+          354,
+          0,
+          0
+        ],
+        [
+          0,
+          253,
+          3
+        ],
+        [
+          0,
+          0,
+          841
+        ]
+      ],
+      "training_time_s": 2.85,
       "inference_time_s": 0.0
     },
     "lightgbm": {
-      "accuracy": 100.0,
-      "precision": 100.0,
-      "recall": 100.0,
-      "f1_score": 100.0,
+      "accuracy": 99.93,
+      "precision": 99.93,
+      "recall": 99.93,
+      "f1_score": 99.93,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          240,
+          354,
           0,
           0
         ],
         [
           0,
-          174,
-          0
+          255,
+          1
         ],
         [
           0,
           0,
-          326
+          841
         ]
       ],
-      "training_time_s": 1.35,
+      "training_time_s": 2.9,
       "inference_time_s": 0.0001
     },
     "catboost": {
-      "accuracy": 100.0,
-      "precision": 100.0,
-      "recall": 100.0,
-      "f1_score": 100.0,
+      "accuracy": 99.79,
+      "precision": 99.79,
+      "recall": 99.79,
+      "f1_score": 99.79,
       "roc_auc": 1.0,
       "confusion_matrix": [
         [
-          240,
+          354,
           0,
           0
         ],
         [
           0,
-          174,
-          0
+          253,
+          3
         ],
         [
           0,
           0,
-          326
+          841
         ]
       ],
-      "training_time_s": 2.42,
+      "training_time_s": 3.23,
       "inference_time_s": 0.0
     }
   },
-  "best_model": "random_forest",
+  "best_model": "lightgbm",
   "feature_order": [
     "permission_risk",
     "review_risk",
@@ -115,5 +115,5 @@
     "icon_similarity_risk",
     "metadata_risk"
   ],
-  "last_trained_at": "2026-10-05T12:24:08.334481"
+  "last_trained_at": "2026-10-05T12:37:09.742679"
 }
