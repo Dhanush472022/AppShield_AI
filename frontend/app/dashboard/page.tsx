@@ -864,7 +864,13 @@ function DashboardContent() {
     : isSuspicious
     ? "Suspicious App"
     : "Fraudulent / Critical";
-  const riskEmoji = isCriticalOverride ? "🚨" : isSafe ? "🟢" : isSuspicious ? "🟡" : "🔴";
+  const riskIcon = isSafe ? (
+    <ShieldCheck size={14} className="text-emerald-600 shrink-0" />
+  ) : isSuspicious ? (
+    <AlertTriangle size={13} className="text-amber-600 shrink-0" />
+  ) : (
+    <ShieldAlert size={14} className="text-rose-600 shrink-0" />
+  );
   const riskBadgeClass = isSafe
     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
     : isSuspicious
@@ -1380,7 +1386,7 @@ function DashboardContent() {
                             className={`inline-flex items-center justify-center w-6 h-6 rounded-md border text-xs cursor-help select-none shrink-0 ${riskBadgeClass}`}
                             title={riskTitle}
                           >
-                            {riskEmoji}
+                            {riskIcon}
                           </span>
                         </div>
 
@@ -1868,11 +1874,13 @@ function DashboardContent() {
                           : isCardCaution
                           ? "bg-amber-50 text-amber-700 border-amber-200/70"
                           : "bg-rose-50 text-rose-700 border-rose-200/70";
-                        const badgeEmoji = isCardSafe
-                          ? "✅"
-                          : isCardCaution
-                          ? "⚠️"
-                          : "🚨";
+                        const badgeIcon = isCardSafe ? (
+                          <ShieldCheck size={13} className="text-emerald-600 shrink-0" />
+                        ) : isCardCaution ? (
+                          <AlertTriangle size={12} className="text-amber-600 shrink-0" />
+                        ) : (
+                          <ShieldAlert size={13} className="text-rose-600 shrink-0" />
+                        );
                         const badgeTitle = isCardSafe
                           ? "Safe"
                           : isCardCaution
@@ -1899,7 +1907,7 @@ function DashboardContent() {
                                   className={`inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-md border text-xs cursor-help select-none shrink-0 ${badgeStyle}`}
                                   title={viewMode === "simple" ? badgeTitle : `Score: ${mod.score}/100 (${badgeTitle})`}
                                 >
-                                  {viewMode === "simple" ? badgeEmoji : `${mod.score}/100`}
+                                  {viewMode === "simple" ? badgeIcon : `${mod.score}/100`}
                                 </span>
                               </div>
 
@@ -2112,11 +2120,13 @@ function DashboardContent() {
                             : "High Risk"
                         }
                       >
-                        {selectedModule.statusBadge === "safe"
-                          ? "✅"
-                          : selectedModule.statusBadge === "caution"
-                          ? "⚠️"
-                          : "🚨"}
+                        {selectedModule.statusBadge === "safe" ? (
+                          <ShieldCheck size={13} className="text-emerald-600 shrink-0" />
+                        ) : selectedModule.statusBadge === "caution" ? (
+                          <AlertTriangle size={12} className="text-amber-600 shrink-0" />
+                        ) : (
+                          <ShieldAlert size={13} className="text-rose-600 shrink-0" />
+                        )}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">{selectedModule.simpleStatus}</p>
