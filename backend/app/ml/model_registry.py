@@ -82,10 +82,11 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
         proba = model.predict_proba(vector)[0]
         used_model_name = model_name
     else:
-        # Production Multi-Model Soft Voting Ensemble
-        weights = {"random_forest": 0.40, "xgboost": 0.20, "lightgbm": 0.20, "catboost": 0.20}
+        # Production Multi-Model Soft Voting Ensemble (Equal 25% vote per model)
+        weights = {"random_forest": 0.25, "xgboost": 0.25, "lightgbm": 0.25, "catboost": 0.25}
         total_w = 0.0
         weighted_proba = np.zeros(3, dtype=np.float64)
+        model_contributions = {}
 
         for m_name, w in weights.items():
             try:
@@ -93,6 +94,12 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
                 p = m.predict_proba(vector)[0]
                 weighted_proba += p * w
                 total_w += w
+                model_contributions[m_name] = {
+                    "weight": "25%",
+                    "prediction": LABEL_NAMES[int(np.argmax(p))],
+                    "confidence": round(float(np.max(p)) * 100, 1),
+                    "probabilities": {LABEL_NAMES[i]: round(float(prob) * 100, 1) for i, prob in enumerate(p)}
+                }
             except Exception as e:
                 logger.debug(f"Ensemble model {m_name} skipped: {e}")
 
@@ -102,7 +109,7 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
             rf = load_model("random_forest")
             proba = rf.predict_proba(vector)[0]
 
-        used_model_name = "ensemble (RF+XGB+LGBM+CatBoost)"
+        used_model_name = "ensemble (25% RF + 25% XGB + 25% LGBM + 25% CatBoost)"
 
     pred_class = int(np.argmax(proba))
     confidence = round(float(proba[pred_class]) * 100, 1)
@@ -117,4 +124,6 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
         },
         "overall_risk_score": overall_risk_score,
         "trust_score": round(100 - overall_risk_score, 1),
+        "ensemble_weights": {"random_forest": "25%", "xgboost": "25%", "lightgbm": "25%", "catboost": "25%"},
+        "model_contributions": model_contributions if not model_name else None,
     }
