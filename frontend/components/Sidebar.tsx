@@ -133,20 +133,35 @@ export default function Sidebar() {
 
   useEffect(() => {
     let active = true;
-    api
-      .scanHistory(100)
-      .then((res) => {
-        if (active && res && Array.isArray(res.scans)) {
-          setScansCount(res.scans.length);
-          setIsMongoOnline(true);
-        }
-      })
-      .catch(() => {
-        if (active) setIsMongoOnline(false);
-      });
+
+    const checkStatus = () => {
+      // 1. Check real MongoDB Atlas connectivity
+      api
+        .checkMongoStatus?.()
+        .then((online) => {
+          if (active) setIsMongoOnline(Boolean(online));
+        })
+        .catch(() => {
+          if (active) setIsMongoOnline(false);
+        });
+
+      // 2. Fetch scan history count independently
+      api
+        .scanHistory(100)
+        .then((res) => {
+          if (active && res && Array.isArray(res.scans)) {
+            setScansCount(res.scans.length);
+          }
+        })
+        .catch(() => {});
+    };
+
+    checkStatus();
+    const interval = setInterval(checkStatus, 10000);
 
     return () => {
       active = false;
+      clearInterval(interval);
     };
   }, [pathname]);
 

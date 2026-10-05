@@ -135,6 +135,14 @@ function request(path: string, init: RequestInit = {}, timeoutMs = 120000) {
 
 export const api = {
   health: () => request("/api/health"),
+  checkMongoStatus: async (): Promise<boolean> => {
+    try {
+      const res = await request("/api/health");
+      return res?.mongodb_online === true || res?.mongodb === "connected";
+    } catch {
+      return false;
+    }
+  },
 
   signup: async (fullName: string, email: string, password: string, remember = true) => {
     try {
@@ -236,7 +244,15 @@ export const api = {
   adminAvatar: () => getAdminAvatar(),
   adminFullName: () => getAdminFullName(),
   adminRole: () => getAdminRole(),
-  getCurrentUser: () => request("/api/auth/me"),
+  getCurrentUser: async () => {
+    try {
+      const token = getAdminToken();
+      if (!token) return null;
+      return await request("/api/auth/me");
+    } catch {
+      return null;
+    }
+  },
   updateProfile: async (data: { full_name?: string; email?: string; avatar_url?: string }) => {
     const res = await request("/api/auth/profile", {
       method: "POST",

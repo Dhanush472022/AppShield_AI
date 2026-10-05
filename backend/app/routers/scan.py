@@ -966,9 +966,11 @@ def scan_history(
     all_users: bool = False,
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
+    from app.routers.auth import is_admin_identity
     user_id = (current_user.get("email") or current_user.get("username")) if current_user else "admin"
     is_admin = bool(
         (current_user and (current_user.get("is_admin") or current_user.get("role") in ("admin", "super_admin")))
+        or is_admin_identity(user_id)
         or user_id in (settings.ADMIN_USERNAME, f"{settings.ADMIN_USERNAME}@appshield.ai")
     )
 
@@ -977,18 +979,25 @@ def scan_history(
     # 1. Recent in-memory scans
     for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
         sc_user = sc.get("user_email") or sc.get("scanned_by")
-        if (is_admin and all_users) or sc_user == user_id or (user_id in (settings.ADMIN_USERNAME, f"{settings.ADMIN_USERNAME}@appshield.ai") and not sc_user):
+        if (
+            (is_admin and all_users)
+            or sc_user == user_id
+            or (is_admin and not sc_user)
+            or (is_admin and sc_user in (settings.ADMIN_USERNAME, "admin", "dhanushbs"))
+        ):
             scans_map[scan_id] = sc
 
     # 2. Merge with MongoDB docs
     try:
         if is_admin and all_users:
             mongo_query = {}
-        elif user_id in (settings.ADMIN_USERNAME, f"{settings.ADMIN_USERNAME}@appshield.ai"):
+        elif is_admin:
             mongo_query = {
                 "$or": [
                     {"user_email": user_id},
                     {"scanned_by": user_id},
+                    {"user_email": settings.ADMIN_USERNAME},
+                    {"scanned_by": settings.ADMIN_USERNAME},
                     {"user_email": {"$exists": False}},
                     {"user_email": None},
                     {"user_email": ""},

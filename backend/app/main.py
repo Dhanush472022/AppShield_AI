@@ -70,4 +70,12 @@ def on_startup():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "app": settings.APP_NAME, "env": settings.ENV}
+    mongo_ok = ping_mongo()
+    return {
+        "status": "ok" if mongo_ok else "degraded",
+        "app": settings.APP_NAME,
+        "env": settings.ENV,
+        "mongodb": "connected" if mongo_ok else "offline",
+        "mongodb_online": mongo_ok,
+    }
+
