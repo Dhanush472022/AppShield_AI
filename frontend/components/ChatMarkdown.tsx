@@ -286,7 +286,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
         return (
           <code
             key={idx}
-            className={`px-1 py-0.5 rounded font-mono text-[11px] ${
+            className={`px-1 py-0.5 rounded font-mono text-[11px] break-all ${
               isUser
                 ? "bg-slate-800 text-blue-200 border border-slate-700"
                 : "bg-slate-200/80 text-blue-700 font-medium border border-slate-300/40"
@@ -302,7 +302,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
             href={token.href}
             target="_blank"
             rel="noopener noreferrer"
-            className={`underline font-medium ${
+            className={`underline font-medium break-all ${
               isUser
                 ? "text-blue-300 hover:text-blue-200"
                 : "text-blue-600 hover:text-blue-700"
@@ -322,7 +322,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
   const blocks = useMemo(() => parseBlocks(content), [content]);
 
   return (
-    <div className="space-y-1.5 leading-relaxed text-xs">
+    <div className="space-y-1.5 leading-relaxed text-xs min-w-0 break-words [overflow-wrap:anywhere]">
       {blocks.map((block, idx) => {
         switch (block.type) {
           case "header":
@@ -343,7 +343,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
             return (
               <div
                 key={idx}
-                className={`flex items-start gap-2 my-0.5 ${
+                className={`flex items-start gap-2 my-0.5 min-w-0 ${
                   block.isNested ? "pl-4" : "pl-0.5"
                 }`}
               >
@@ -354,7 +354,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
                 >
                   •
                 </span>
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
                   {renderInline(block.inline, isUser)}
                 </div>
               </div>
@@ -364,7 +364,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
             return (
               <div
                 key={idx}
-                className={`flex items-start gap-2 my-0.5 ${
+                className={`flex items-start gap-2 my-0.5 min-w-0 ${
                   block.isNested ? "pl-4" : "pl-0.5"
                 }`}
               >
@@ -375,7 +375,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
                 >
                   {block.num}.
                 </span>
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
                   {renderInline(block.inline, isUser)}
                 </div>
               </div>
@@ -460,7 +460,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
           case "paragraph":
           default:
             return (
-              <div key={idx} className="my-0.5">
+              <div key={idx} className="my-0.5 min-w-0 break-words [overflow-wrap:anywhere]">
                 {renderInline(block.inline, isUser)}
               </div>
             );

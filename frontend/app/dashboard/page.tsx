@@ -2005,7 +2005,7 @@ function DashboardContent() {
 
           {/* Right AI Copilot Dock */}
           {isCopilotSidebarOpen && (
-            <aside className="w-[380px] shrink-0 bg-white border-l border-slate-200 flex flex-col h-full z-20">
+            <aside className="w-[380px] shrink-0 bg-white border-l border-slate-200 flex flex-col h-full z-20 overflow-hidden">
               {/* Copilot Header */}
               <div className="h-14 px-4 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/50 shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -2039,10 +2039,10 @@ function DashboardContent() {
               </div>
 
               {/* Chat Stream */}
-              <div className="flex-1 overflow-y-auto p-4 space-y-3.5 scrollbar-thin text-xs">
+              <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-3.5 scrollbar-thin text-xs">
                 {chatMessages.map((msg) => (
-                  <div key={msg.id} className="space-y-1">
-                    <div className={`flex items-start gap-2 ${msg.sender === "user" ? "flex-row-reverse" : "flex-row"}`}>
+                  <div key={msg.id} className="space-y-1 max-w-full min-w-0">
+                    <div className={`flex items-start gap-2 max-w-full min-w-0 ${msg.sender === "user" ? "flex-row-reverse" : "flex-row"}`}>
                       {msg.sender === "user" ? (
                         <div className="w-5 h-5 rounded-full bg-slate-800 text-white flex items-center justify-center text-[9px] font-bold shrink-0 mt-0.5">
                           U
@@ -2054,7 +2054,7 @@ function DashboardContent() {
                       )}
 
                       <div
-                        className={`p-3 rounded-lg max-w-[88%] leading-relaxed ${
+                        className={`p-3 rounded-lg max-w-[85%] min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed ${
                           msg.sender === "user"
                             ? "bg-slate-900 text-white"
                             : "bg-slate-50 text-slate-800 border border-slate-200/80 shadow-xs"
