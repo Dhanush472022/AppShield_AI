@@ -137,6 +137,7 @@ function humanizeReason(reason: string): string {
 interface HumanVerdict {
   title: string;
   badge: string;
+  badgeLevel?: "danger" | "safe" | "caution";
   badgeColor: string;
   summary: string;
   advice: string;
@@ -232,7 +233,8 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
 
     return {
       title: "High Risk — Dangerous Permissions Detected",
-      badge: "🚨 Danger: Do Not Install",
+      badge: "Danger: Do Not Install",
+      badgeLevel: "danger",
       badgeColor: "bg-rose-50 text-rose-800 border-rose-200/80",
       summary: scan.critical_override_reason || (
         "This is an unofficial or modified app (such as GBWhatsApp) requesting dangerous device permissions. Even if other ratings seem average, granting high-privilege access to an unverified app creates an immediate danger to your privacy, chats, and banking security."
@@ -249,7 +251,8 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
   if (isSafe) {
     return {
       title: "Looks Safe to Use",
-      badge: "✅ Safe to Install",
+      badge: "Safe to Install",
+      badgeLevel: "safe",
       badgeColor: "bg-emerald-50 text-emerald-800 border-emerald-200/80",
       summary: "This app passed all 8 security checks. We found no malware, fake copycat branding, or suspicious background actions.",
       advice: "Safe to download. The app adheres to standard security guidelines and verified developer signatures.",
@@ -259,7 +262,8 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
   } else if (isSuspicious) {
     return {
       title: "Caution Recommended",
-      badge: "⚠️ Suspicious Signs Detected",
+      badge: "Suspicious Signs Detected",
+      badgeLevel: "caution",
       badgeColor: "bg-amber-50 text-amber-800 border-amber-200/80",
       summary: "This app has some suspicious characteristics. While not definitively confirmed as malware, it exhibits unusual behavior or unverified credentials.",
       advice: "Be careful. Only install if you fully trust the creator, and never grant permissions to your SMS, contacts, or bank accounts.",
@@ -272,7 +276,8 @@ function getHumanFriendlyVerdict(scan?: ScanResult | null): HumanVerdict {
   } else {
     return {
       title: "High Risk — Unsafe App",
-      badge: "🚨 Danger: Do Not Install",
+      badge: "Danger: Do Not Install",
+      badgeLevel: "danger",
       badgeColor: "bg-rose-50 text-rose-800 border-rose-200/80",
       summary: "Our security analysis detected dangerous patterns commonly found in fake apps, malware, or phishing scams.",
       advice: "Do not install this app. If it is already on your phone, uninstall it immediately to protect your personal data.",
@@ -815,12 +820,10 @@ function DashboardContent() {
       const isTargetSafe = score < 30;
       const isTargetSuspicious = score >= 30 && score < 70;
       const statusLabel = isTargetSafe ? "Verified Safe" : isTargetSuspicious ? "Caution Recommended" : "High Risk";
-      const targetModel = getModelTelemetry(activeScan.model_used);
-      const safetyEmoji = isTargetSafe ? "🟢" : isTargetSuspicious ? "🟡" : "🔴";
       const switchNotice: ChatMessage = {
         id: `switch-${activeScan.scan_id}-${Date.now()}`,
         sender: "bot",
-        text: `📌 Checking **${activeScan.app_name || activeScan.package_name}**\n\n${safetyEmoji} **Verdict**: **${statusLabel}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${score}/100)\n\nAsk me anything in plain English — for example, *"Is it safe?"* or *"What can it do?"*`,
+        text: `Inspection Report for **${activeScan.app_name || activeScan.package_name}**\n\n• **Verdict**: **${statusLabel}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${score}/100)\n\nAsk me anything in plain English — for example, *"Is it safe?"* or *"What can it do?"*`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         suggestions: [
           `Is ${activeScan.app_name || "this app"} safe to install?`,
@@ -1021,10 +1024,9 @@ function DashboardContent() {
   };
 
   const handleClearChat = () => {
-    const safetyEmoji = isSafe ? "🟢" : isSuspicious ? "🟡" : "🔴";
     const greetingText = activeScan
-      ? `👋 Hi! I'm your AI Security Assistant.\n\nCurrently checking **${activeScan.app_name || activeScan.package_name}**:\n${safetyEmoji} **Verdict**: **${isSafe ? "Safe to install" : isSuspicious ? "Use with caution" : "Dangerous — High Risk"}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${overallScore}/100)\n\nAsk me anything in plain English! I'll explain clearly without any confusing tech jargon.`
-      : "👋 Hi! I'm your AI Security Assistant. Paste a Google Play link, APK download URL, or upload an app file to find out if it's safe for your phone.";
+      ? `Hi! I'm your AI Security Assistant.\n\nCurrently checking **${activeScan.app_name || activeScan.package_name}**:\n• **Verdict**: **${isSafe ? "Safe to install" : isSuspicious ? "Use with caution" : "Dangerous — High Risk"}** (Trust: ${Math.round(activeScan.trust_score ?? 80)}/100 | Risk: ${overallScore}/100)\n\nAsk me anything in plain English! I'll explain clearly without any confusing tech jargon.`
+      : "Hi! I'm your AI Security Assistant. Paste a Google Play link, APK download URL, or upload an app file to find out if it's safe for your phone.";
 
     const defaultMsg: ChatMessage = {
       id: "greeting",
@@ -1479,7 +1481,7 @@ function DashboardContent() {
                           </span>
                         </div>
                         <div
-                          className={`text-[10px] font-semibold mt-0.5 ${
+                          className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 ${
                             (activeScan.confidence ?? 94) >= 80
                               ? "text-emerald-600"
                               : (activeScan.confidence ?? 94) >= 60
@@ -1487,11 +1489,22 @@ function DashboardContent() {
                               : "text-slate-500"
                           }`}
                         >
-                          {(activeScan.confidence ?? 94) >= 80
-                            ? "✓ High Certainty"
-                            : (activeScan.confidence ?? 94) >= 60
-                            ? "🟡 Moderate Certainty"
-                            : "⚖️ Borderline Call"}
+                          {(activeScan.confidence ?? 94) >= 80 ? (
+                            <>
+                              <Check size={11} className="shrink-0" />
+                              <span>High Certainty</span>
+                            </>
+                          ) : (activeScan.confidence ?? 94) >= 60 ? (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              <span>Moderate Certainty</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+                              <span>Borderline Call</span>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -1549,8 +1562,15 @@ function DashboardContent() {
                               {viewMode === "simple" ? "Safety Verdict" : "Threat Intelligence Verdict"}
                             </h3>
                           </div>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${humanVerdict.badgeColor}`}>
-                            {humanVerdict.badge}
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border inline-flex items-center gap-1.5 ${humanVerdict.badgeColor}`}>
+                            {humanVerdict.badgeLevel === "safe" ? (
+                              <ShieldCheck size={11} className="text-emerald-700 shrink-0" />
+                            ) : humanVerdict.badgeLevel === "caution" ? (
+                              <AlertTriangle size={11} className="text-amber-700 shrink-0" />
+                            ) : (
+                              <ShieldAlert size={11} className="text-rose-700 shrink-0" />
+                            )}
+                            <span>{humanVerdict.badge}</span>
                           </span>
                         </div>
 
@@ -1588,7 +1608,10 @@ function DashboardContent() {
 
                         {/* Actionable Advice Box */}
                         <div className="p-2.5 rounded-lg bg-blue-50/70 border border-blue-200/70 text-[11px] text-blue-950 leading-relaxed">
-                          <span className="font-semibold block text-blue-900 mb-0.5">💡 What you should do:</span>
+                          <span className="font-semibold flex items-center gap-1.5 text-blue-900 mb-0.5">
+                            <Sparkles size={12} className="text-blue-600 shrink-0" />
+                            What you should do:
+                          </span>
                           <span>{humanVerdict.advice}</span>
                         </div>
                       </div>
@@ -1817,8 +1840,18 @@ function DashboardContent() {
 
                       <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 mt-3">
                         <span>Icon test:</span>
-                        <span className={`font-semibold ${processedModules.find(m => m.id === "icon")?.isSafe ? "text-emerald-600" : "text-amber-600"}`}>
-                          {processedModules.find(m => m.id === "icon")?.isSafe ? "✓ Original Icon" : "⚠️ Similar to Known App"}
+                        <span className={`font-semibold inline-flex items-center gap-1 ${processedModules.find(m => m.id === "icon")?.isSafe ? "text-emerald-600" : "text-amber-600"}`}>
+                          {processedModules.find(m => m.id === "icon")?.isSafe ? (
+                            <>
+                              <Check size={11} className="shrink-0" />
+                              <span>Original Icon</span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle size={11} className="shrink-0" />
+                              <span>Similar to Known App</span>
+                            </>
+                          )}
                         </span>
                       </div>
                     </div>
