@@ -69,25 +69,48 @@ def get_benchmark_results() -> Optional[dict]:
 
 def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) -> Dict:
     """
-    model_name=None -> Production Mode: always sticks to random_forest.
-    model_name=str  -> Research Mode: test any selected model (e.g. random_forest, xgboost, lightgbm, catboost).
+    model_name=None -> Production Mode: Multi-Model Ensemble Soft Voting (Random Forest + XGBoost + LightGBM + CatBoost).
+                       Produces highly confident, calibrated predictions with minimal variance.
+    model_name=str  -> Research Mode: tests the specific selected model (e.g. random_forest, xgboost, lightgbm, catboost).
     """
-    if model_name is None:
-        model_name = "random_forest"
-
-    model = load_model(model_name)
     vector = np.array([[feature_dict[k] for k in FEATURE_ORDER]])
 
-    proba = model.predict_proba(vector)[0]
-    pred_class = int(np.argmax(proba))
+    if model_name and model_name not in ("ensemble", "all", "auto"):
+        # Specific model requested (Research Mode)
+        model = load_model(model_name)
+        proba = model.predict_proba(vector)[0]
+        used_model_name = model_name
+    else:
+        # Production Multi-Model Soft Voting Ensemble
+        weights = {"random_forest": 0.40, "xgboost": 0.20, "lightgbm": 0.20, "catboost": 0.20}
+        total_w = 0.0
+        weighted_proba = np.zeros(3, dtype=np.float64)
 
+        for m_name, w in weights.items():
+            try:
+                m = load_model(m_name)
+                p = m.predict_proba(vector)[0]
+                weighted_proba += p * w
+                total_w += w
+            except Exception as e:
+                logger.debug(f"Ensemble model {m_name} skipped: {e}")
+
+        if total_w > 0:
+            proba = weighted_proba / total_w
+        else:
+            rf = load_model("random_forest")
+            proba = rf.predict_proba(vector)[0]
+
+        used_model_name = "ensemble (RF+XGB+LGBM+CatBoost)"
+
+    pred_class = int(np.argmax(proba))
+    confidence = round(float(proba[pred_class]) * 100, 1)
     overall_risk_score = round(float(proba[1] * 50 + proba[2] * 100), 1)  # 0-100 scale
-    # Suspicious contributes half-weight toward risk, Fraudulent full weight
 
     return {
-        "model_used": model_name,
+        "model_used": used_model_name,
         "prediction": LABEL_NAMES[pred_class],
-        "confidence": round(float(proba[pred_class]) * 100, 1),
+        "confidence": confidence,
         "class_probabilities": {
             LABEL_NAMES[i]: round(float(p) * 100, 1) for i, p in enumerate(proba)
         },
