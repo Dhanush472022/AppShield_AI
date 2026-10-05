@@ -104,7 +104,7 @@ export default function SettingsPage() {
   const adminAvatar = profile?.avatarUrl || api.adminAvatar();
   const adminRole = profile?.role === "super_admin" || profile?.role === "admin"
     ? "Administrator"
-    : (api.adminRole() || "Administrator");
+    : (api.adminRole() || "User");
 
   useEffect(() => {
     setAvatarError(false);

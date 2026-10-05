@@ -209,9 +209,9 @@ export default function ScanHistoryPage() {
   const currentUserRole =
     profile?.role === "super_admin" || profile?.role === "admin"
       ? "Administrator"
-      : (api.adminRole() || "Security Analyst");
+      : (api.adminRole() || "User");
   const currentAvatar = profile?.avatarUrl || api.adminAvatar();
-  const isAdmin = currentUserRole === "Super Admin" || currentUserRole === "Administrator" || currentUsername === "admin";
+  const isAdmin = currentUserRole === "Administrator" || currentUsername === "admin";
   const [viewScope, setViewScope] = useState<"my" | "all">("my");
   const [myScansCount, setMyScansCount] = useState<number>(0);
   const [totalOrgScansCount, setTotalOrgScansCount] = useState<number>(0);

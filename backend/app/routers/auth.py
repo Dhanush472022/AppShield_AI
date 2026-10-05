@@ -106,33 +106,50 @@ class SwitchUserRequest(BaseModel):
     avatar_url: Optional[str] = None
 
 
+def is_admin_identity(identifier: Optional[str]) -> bool:
+    """
+    Returns True ONLY for dhanushbs.tech@gmail.com and the local system admin.
+    All other users are strictly 'user'.
+    """
+    if not identifier:
+        return False
+    clean = str(identifier).strip().lower()
+    return clean in (
+        "dhanushbs.tech@gmail.com",
+        "dhanushbs.tech",
+        settings.ADMIN_USERNAME.lower(),
+        f"{settings.ADMIN_USERNAME.lower()}@appshield.ai",
+        "admin",
+    )
+
+
 def _admin_user() -> dict:
-    admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
+    admin_email = "dhanushbs.tech@gmail.com"
     try:
-        db_user = users_collection.find_one({"username": settings.ADMIN_USERNAME})
+        db_user = users_collection.find_one({"email": admin_email}) or users_collection.find_one({"username": settings.ADMIN_USERNAME})
         if db_user:
             return {
-                "user_id": db_user.get("user_id") or "usr_admin_001",
-                "username": settings.ADMIN_USERNAME,
+                "user_id": db_user.get("user_id") or "usr_admin_dhanush",
+                "username": db_user.get("username") or "dhanushbs",
                 "email": db_user.get("email") or admin_email,
-                "full_name": db_user.get("full_name") or "Security Administrator",
-                "avatar_url": db_user.get("avatar_url"),
+                "full_name": db_user.get("full_name") or "Dhanush B S",
+                "avatar_url": db_user.get("avatar_url") or "/avatars/dhanushbs47.png",
                 "hashed_password": db_user.get("hashed_password") or pwd_context.hash(settings.ADMIN_PASSWORD),
                 "is_admin": True,
-                "role": "super_admin",
+                "role": "admin",
             }
     except Exception:
         pass
 
     return {
-        "user_id": "usr_admin_001",
-        "username": settings.ADMIN_USERNAME,
+        "user_id": "usr_admin_dhanush",
+        "username": "dhanushbs",
         "email": admin_email,
-        "full_name": "Security Administrator",
-        "avatar_url": None,
+        "full_name": "Dhanush B S",
+        "avatar_url": "/avatars/dhanushbs47.png",
         "hashed_password": pwd_context.hash(settings.ADMIN_PASSWORD),
         "is_admin": True,
-        "role": "super_admin",
+        "role": "admin",
     }
 
 
@@ -188,14 +205,16 @@ def authenticate_user(username: str, password: str) -> Optional[dict]:
         if (hashed and verify_password(password, hashed)) or password == settings.ADMIN_PASSWORD:
             u_email = db_user.get("email") or clean_user
             u_name = db_user.get("full_name") or db_user.get("username") or clean_user.split("@")[0].capitalize()
+            is_adm = is_admin_identity(u_email) or is_admin_identity(db_user.get("username"))
+            user_role = "admin" if is_adm else "user"
             return {
                 "user_id": db_user.get("user_id") or f"usr_{uuid.uuid4().hex[:8]}",
                 "username": db_user.get("username") or u_email.split("@")[0],
                 "email": u_email,
                 "full_name": u_name,
                 "avatar_url": db_user.get("avatar_url") or get_avatar_url(u_email, u_name),
-                "role": db_user.get("role", "user"),
-                "is_admin": db_user.get("role") in ("admin", "super_admin") or db_user.get("is_admin", False),
+                "role": user_role,
+                "is_admin": is_adm,
             }
 
     return None
@@ -232,20 +251,22 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
     if db_user:
         u_email = db_user.get("email") or username
         u_name = db_user.get("full_name") or db_user.get("username") or username
+        is_adm = is_admin_identity(u_email) or is_admin_identity(username)
+        user_role = "admin" if is_adm else "user"
         return {
-            "user_id": db_user.get("user_id") or ("usr_admin_001" if username == settings.ADMIN_USERNAME else f"usr_{uuid.uuid4().hex[:8]}"),
+            "user_id": db_user.get("user_id") or ("usr_admin_dhanush" if is_adm else f"usr_{uuid.uuid4().hex[:8]}"),
             "username": db_user.get("username") or username,
             "email": u_email,
             "full_name": u_name,
             "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in u_email.lower() else (db_user.get("avatar_url") or get_avatar_url(u_email, u_name)),
-            "role": db_user.get("role", "super_admin" if (username == settings.ADMIN_USERNAME or "dhanush" in u_email.lower()) else "user"),
-            "is_admin": db_user.get("is_admin", username == settings.ADMIN_USERNAME or "dhanush" in u_email.lower()),
+            "role": user_role,
+            "is_admin": is_adm,
         }
 
-    if username == settings.ADMIN_USERNAME or username == _admin_user()["email"]:
+    if is_admin_identity(username):
         return _admin_user()
 
-    is_admin = payload.get("role") in ("admin", "super_admin") or username == settings.ADMIN_USERNAME or "dhanush" in str(payload.get("email", "")).lower()
+    is_admin = is_admin_identity(payload.get("email")) or is_admin_identity(username)
     user_email = payload.get("email") or (username if "@" in username else f"{username}@appshield.ai")
     user_name = payload.get("full_name") or username.split("@")[0].capitalize()
     return {
@@ -254,40 +275,41 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         "email": user_email,
         "full_name": user_name,
         "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in user_email.lower() else (payload.get("avatar_url") or get_avatar_url(user_email, user_name)),
-        "role": payload.get("role", "super_admin" if is_admin else "user"),
+        "role": "admin" if is_admin else "user",
         "is_admin": is_admin,
     }
 
 
 def _resolve_user_dict(sub_val: str, role_val: Optional[str] = None) -> dict:
-    is_admin = sub_val in (settings.ADMIN_USERNAME, f"{settings.ADMIN_USERNAME}@appshield.ai") or role_val in ("admin", "super_admin") or "dhanush" in sub_val.lower()
+    is_admin = is_admin_identity(sub_val)
+    user_role = "admin" if is_admin else "user"
     try:
         db_user = users_collection.find_one({"$or": [{"username": sub_val}, {"email": sub_val}]})
         if db_user:
             email_val = db_user.get("email") or (f"{sub_val}@appshield.ai" if "@" not in sub_val else sub_val)
-            name_val = db_user.get("full_name") or ("Security Administrator" if is_admin else "Analyst")
+            name_val = db_user.get("full_name") or ("Administrator" if is_admin else "User")
             return {
-                "user_id": db_user.get("user_id") or ("usr_admin_001" if is_admin else "usr_analyst_002"),
+                "user_id": db_user.get("user_id") or ("usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
                 "username": db_user.get("username") or sub_val,
                 "email": email_val,
                 "full_name": name_val,
                 "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in email_val.lower() else (db_user.get("avatar_url") or get_avatar_url(email_val, name_val)),
-                "role": db_user.get("role") or ("super_admin" if is_admin else "user"),
-                "is_admin": is_admin or db_user.get("is_admin", False),
+                "role": user_role,
+                "is_admin": is_admin,
             }
     except Exception:
         pass
 
     resolved_email = sub_val if "@" in sub_val else f"{sub_val}@appshield.ai"
     resolved_user = sub_val.split("@")[0] if "@" in sub_val else sub_val
-    name_val = "Security Administrator" if is_admin else resolved_user.capitalize()
+    name_val = "Administrator" if is_admin else resolved_user.capitalize()
     return {
-        "user_id": "usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
+        "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
         "username": resolved_user,
         "email": resolved_email,
         "full_name": name_val,
         "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in resolved_email.lower() else get_avatar_url(resolved_email, name_val),
-        "role": "super_admin" if is_admin else (role_val or "user"),
+        "role": user_role,
         "is_admin": is_admin,
     }
 
@@ -404,8 +426,8 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
     full_name = user.get("full_name") or user.get("username") or user_email.split("@")[0].capitalize()
     username = user.get("username") or user_email.split("@")[0]
     avatar_url = user.get("avatar_url") or get_avatar_url(user_email, full_name)
-    role = user.get("role", "super_admin" if user.get("is_admin") else "user")
-    is_admin = user.get("is_admin", role in ("admin", "super_admin"))
+    is_admin = is_admin_identity(user_email) or is_admin_identity(username)
+    role = "admin" if is_admin else "user"
 
     # Always persist/update user in MongoDB users collection with exact email, avatar, and last login
     try:
@@ -423,7 +445,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 },
                 "$setOnInsert": {
-                    "user_id": user.get("user_id") or f"usr_{uuid.uuid4().hex[:8]}",
+                    "user_id": user.get("user_id") or ("usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
             },
@@ -440,6 +462,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
         "full_name": full_name,
         "avatar_url": avatar_url,
         "role": role,
+        "is_admin": is_admin,
     })
     return Token(access_token=access_token, token_type="bearer")
 
@@ -450,29 +473,30 @@ async def get_current_user_profile(current_user: dict = Depends(get_current_user
     email = email.strip().lower()
     name = current_user.get("full_name") or current_user.get("username")
     avatar = current_user.get("avatar_url") or get_avatar_url(email, name)
+    is_admin = is_admin_identity(email) or is_admin_identity(current_user.get("username"))
     return {
         "user_id": current_user.get("user_id") or "usr_001",
         "email": email,
         "username": current_user.get("username") or email.split("@")[0],
         "full_name": name,
         "avatar_url": avatar,
-        "role": current_user.get("role", "user"),
-        "is_admin": current_user.get("is_admin", False),
+        "role": "admin" if is_admin else "user",
+        "is_admin": is_admin,
     }
 
 
 @router.post("/switch-user")
 async def switch_user(req: SwitchUserRequest) -> dict:
     """
-    Switch active user in the application by email (e.g. dhanushbs47@gmail.com).
-    Persists/finds the user in MongoDB Compass and returns a signed JWT access_token.
+    Switch active user in the application by email (e.g. dhanushbs.tech@gmail.com).
+    Persists/finds the user in MongoDB and returns a signed JWT access_token.
     """
     clean_email = (req.email or "").strip().lower()
     if not clean_email or "@" not in clean_email:
         raise HTTPException(status_code=400, detail="A valid Gmail / email address is required.")
 
     username = clean_email.split("@")[0]
-    default_name = "Dhanush" if "dhanush" in clean_email else username.capitalize()
+    default_name = "Dhanush B S" if is_admin_identity(clean_email) else username.capitalize()
 
     # Look up in MongoDB
     db_user = None
@@ -483,8 +507,8 @@ async def switch_user(req: SwitchUserRequest) -> dict:
 
     full_name = req.full_name or (db_user.get("full_name") if db_user else None) or default_name
     avatar_url = req.avatar_url or (db_user.get("avatar_url") if db_user else None) or get_avatar_url(clean_email, full_name)
-    role = (db_user.get("role") if db_user else None) or ("super_admin" if ("admin" in clean_email or "dhanush" in clean_email) else "user")
-    is_admin = role in ("admin", "super_admin")
+    is_admin = is_admin_identity(clean_email)
+    role = "admin" if is_admin else "user"
 
     user_doc = {
         "email": clean_email,
@@ -728,6 +752,8 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
             logger.warning(f"Failed to cache Google profile picture locally: {exc}")
 
     # 3. Store / update user profile in MongoDB users collection
+    is_admin = is_admin_identity(email)
+    user_role = "admin" if is_admin else "user"
     try:
         users_collection.update_one(
             {"email": email},
@@ -738,18 +764,19 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
                     "full_name": name,
                     "avatar_url": avatar_url,
                     "provider": "google",
+                    "role": user_role,
+                    "is_admin": is_admin,
                     "last_login": datetime.now(timezone.utc).isoformat(),
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 },
                 "$setOnInsert": {
-                    "user_id": f"usr_{uuid.uuid4().hex[:8]}",
-                    "role": "super_admin" if "dhanush" in email else "user",
+                    "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
             },
             upsert=True
         )
-        logger.info(f"MongoDB: Stored Google authenticated user {email} with profile picture.")
+        logger.info(f"MongoDB: Stored Google authenticated user {email} (role: {user_role}) with profile picture.")
     except Exception as exc:
         logger.warning(f"Failed to store Google user in MongoDB: {exc}")
 
@@ -762,7 +789,8 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
             "full_name": name,
             "avatar_url": avatar_url,
             "provider": "google",
-            "role": "super_admin" if "dhanush" in email else "user",
+            "role": user_role,
+            "is_admin": is_admin,
         },
         expires_delta=timedelta(hours=8),
     )
@@ -1073,20 +1101,23 @@ async def reset_password_with_otp(req: ResetPasswordWithOtpRequest) -> dict:
     username = clean_email.split("@")[0]
 
     # Update in MongoDB users collection
+    is_admin = is_admin_identity(clean_email)
+    user_role = "admin" if is_admin else "user"
     try:
         users_collection.update_one(
             {"$or": [{"email": clean_email}, {"username": username}]},
             {
                 "$set": {
                     "hashed_password": hashed_password,
+                    "role": user_role,
+                    "is_admin": is_admin,
                     "updated_at": now_iso,
                 },
                 "$setOnInsert": {
-                    "user_id": f"usr_{uuid.uuid4().hex[:8]}",
+                    "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
                     "email": clean_email,
                     "username": username,
-                    "full_name": username.capitalize(),
-                    "role": "super_admin" if ("admin" in clean_email or "dhanush" in clean_email) else "user",
+                    "full_name": "Dhanush B S" if is_admin else username.capitalize(),
                     "created_at": now_iso,
                 }
             },

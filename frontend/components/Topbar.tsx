@@ -82,10 +82,10 @@ export default function Topbar({
     if (profile?.role) {
       return profile.role === "super_admin" || profile.role === "admin"
         ? "Administrator"
-        : "Security Analyst";
+        : "User";
     }
-    if (!mounted) return "Admin";
-    return api.adminRole() || "Admin";
+    if (!mounted) return "User";
+    return api.adminRole() || "User";
   }, [mounted, profile]);
 
   const initials = useMemo(() => {

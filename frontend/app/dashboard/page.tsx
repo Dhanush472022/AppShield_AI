@@ -564,9 +564,9 @@ function DashboardContent() {
     if (profile?.role) {
       return profile.role === "super_admin" || profile.role === "admin"
         ? "Administrator"
-        : "Security Analyst";
+        : "User";
     }
-    return api.adminRole() || "Admin";
+    return api.adminRole() || "User";
   }, [profile]);
 
   const initials = useMemo(() => {

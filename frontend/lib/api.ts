@@ -54,17 +54,17 @@ function getAdminFullName() {
     const userPart = email.split("@")[0];
     return userPart.charAt(0).toUpperCase() + userPart.slice(1);
   }
-  return "Security Analyst";
+  return "User";
 }
 
 function getAdminAvatar() {
   const email = getAdminEmail();
-  if (email && (email.toLowerCase().includes("dhanushbs47") || email.toLowerCase().includes("dhanush"))) {
+  if (email && (email.toLowerCase().includes("dhanushbs.tech") || email.toLowerCase().includes("dhanushbs47") || email.toLowerCase().includes("dhanush"))) {
     return "/avatars/dhanushbs47.png";
   }
   const payload = getAdminPayload();
   if (payload?.avatar_url) {
-    if (payload.avatar_url.includes("googleusercontent.com") && email && email.toLowerCase().includes("dhanush")) {
+    if (payload.avatar_url.includes("googleusercontent.com") && email && (email.toLowerCase().includes("dhanushbs.tech") || email.toLowerCase().includes("dhanush"))) {
       return "/avatars/dhanushbs47.png";
     }
     return payload.avatar_url;
@@ -75,9 +75,11 @@ function getAdminAvatar() {
 function getAdminRole() {
   const payload = getAdminPayload();
   if (!payload) return "User";
-  if (payload.sub === "admin" || payload.role === "super_admin") return "Super Admin";
-  if (payload.role === "admin") return "Administrator";
-  return "Security Analyst";
+  const email = (payload.email || payload.sub || "").toLowerCase();
+  if (email === "dhanushbs.tech@gmail.com" || payload.role === "admin" || payload.role === "super_admin" || payload.sub === "admin") {
+    return "Administrator";
+  }
+  return "User";
 }
 
 function setAdminToken(token: string, remember: boolean) {
@@ -192,7 +194,7 @@ export const api = {
           email: userEmail,
           username,
           avatar_url: isDhanush ? "/avatars/dhanushbs47.png" : null,
-          role: username === "admin" || isDhanush ? "super_admin" : "user",
+          role: username === "admin" || userEmail.toLowerCase() === "dhanushbs.tech@gmail.com" ? "admin" : "user",
           exp: 9999999999,
         };
         const b64 = btoa(JSON.stringify(payload));
@@ -265,15 +267,15 @@ export const api = {
       return res;
     } catch (err: any) {
       const cleanEmail = email.trim().toLowerCase();
-      const isDhanush = cleanEmail.includes("dhanush");
+      const isDhanush = cleanEmail === "dhanushbs.tech@gmail.com";
       const avatarUrl = isDhanush ? "/avatars/dhanushbs47.png" : null;
       const payload = {
         sub: cleanEmail,
         email: cleanEmail,
         username: cleanEmail.split("@")[0],
-        full_name: fullName || (isDhanush ? "Dhanush" : cleanEmail.split("@")[0].toUpperCase()),
+        full_name: fullName || (isDhanush ? "Dhanush B S" : cleanEmail.split("@")[0].toUpperCase()),
         avatar_url: avatarUrl,
-        role: "super_admin",
+        role: isDhanush || cleanEmail === "admin" ? "admin" : "user",
         exp: 9999999999,
       };
       const b64 = btoa(JSON.stringify(payload));

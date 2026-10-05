@@ -147,19 +147,38 @@ def init_db() -> bool:
 
 
 def seed_default_users() -> bool:
-    """Ensure default administrator and analyst user accounts are populated in MongoDB."""
+    """Ensure dhanushbs.tech@gmail.com and system administrator are populated with admin role, and all others are user."""
     try:
         from passlib.context import CryptContext
         from datetime import datetime, timezone
 
         pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
         admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
+        now_iso = datetime.now(timezone.utc).isoformat()
 
-        analyst_email = "analyst@appshield.ai"
-        admin_avatar = None
-        analyst_avatar = None
+        # 1. Designated Administrator: dhanushbs.tech@gmail.com
+        users_collection.update_one(
+            {"$or": [{"email": "dhanushbs.tech@gmail.com"}, {"username": "dhanushbs"}]},
+            {
+                "$set": {
+                    "user_id": "usr_admin_dhanush",
+                    "username": "dhanushbs",
+                    "email": "dhanushbs.tech@gmail.com",
+                    "full_name": "Dhanush B S",
+                    "avatar_url": "/avatars/dhanushbs47.png",
+                    "role": "admin",
+                    "is_admin": True,
+                    "updated_at": now_iso,
+                },
+                "$setOnInsert": {
+                    "hashed_password": pwd_context.hash("admin123"),
+                    "created_at": now_iso,
+                },
+            },
+            upsert=True,
+        )
 
-        # 1. Super Admin User
+        # 2. Local Fallback Admin User ('admin' / 'admin123')
         users_collection.update_one(
             {"$or": [{"username": settings.ADMIN_USERNAME}, {"email": admin_email}]},
             {
@@ -167,43 +186,28 @@ def seed_default_users() -> bool:
                     "user_id": "usr_admin_001",
                     "username": settings.ADMIN_USERNAME,
                     "email": admin_email,
-                    "full_name": "Security Administrator",
-                    "avatar_url": admin_avatar,
-                    "role": "super_admin",
+                    "full_name": "System Administrator",
+                    "avatar_url": None,
+                    "role": "admin",
                     "is_admin": True,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "updated_at": now_iso,
                 },
                 "$setOnInsert": {
                     "hashed_password": pwd_context.hash(settings.ADMIN_PASSWORD),
-                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "created_at": now_iso,
                 },
             },
             upsert=True,
         )
 
-        # 2. Threat Analyst User
-        analyst_email = "analyst@appshield.ai"
-        users_collection.update_one(
-            {"$or": [{"username": "analyst"}, {"email": analyst_email}]},
-            {
-                "$set": {
-                    "user_id": "usr_analyst_002",
-                    "username": "analyst",
-                    "email": analyst_email,
-                    "full_name": "Threat Intelligence Analyst",
-                    "avatar_url": analyst_avatar,
-                    "role": "analyst",
-                    "is_admin": False,
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
-                "$setOnInsert": {
-                    "hashed_password": pwd_context.hash("analyst123!"),
-                    "created_at": datetime.now(timezone.utc).isoformat(),
-                },
-            },
-            upsert=True,
+        # 3. Remove old analyst accounts and sanitize any other accounts to strictly 'user' role
+        users_collection.delete_many({"$or": [{"email": "analyst@appshield.ai"}, {"username": "analyst"}]})
+        users_collection.update_many(
+            {"email": {"$nin": ["dhanushbs.tech@gmail.com", admin_email]}},
+            {"$set": {"role": "user", "is_admin": False}}
         )
-        logger.info(f"Default user accounts ({admin_email}, {analyst_email}) seeded with avatars into MongoDB.")
+
+        logger.info("Default user accounts seeded: dhanushbs.tech@gmail.com (admin) and all other users set to 'user'.")
         return True
     except Exception as exc:
         logger.warning(f"Could not seed default users into MongoDB: {exc}")

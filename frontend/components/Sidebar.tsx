@@ -97,8 +97,8 @@ export default function Sidebar() {
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;
     if (profile?.username) return profile.username;
-    if (!mounted) return "Security Analyst";
-    return api.adminFullName?.() || api.adminUsername() || "Security Analyst";
+    if (!mounted) return "User";
+    return api.adminFullName?.() || api.adminUsername() || "User";
   }, [mounted, profile]);
 
   const adminEmail = useMemo(() => {
@@ -117,14 +117,14 @@ export default function Sidebar() {
     if (profile?.role) {
       return profile.role === "super_admin" || profile.role === "admin"
         ? "Administrator"
-        : "Security Analyst";
+        : "User";
     }
-    if (!mounted) return "Admin";
-    return api.adminRole() || "Admin";
+    if (!mounted) return "User";
+    return api.adminRole() || "User";
   }, [mounted, profile]);
 
   const initials = useMemo(() => {
-    const raw = adminName || adminEmail || "SA";
+    const raw = adminName || adminEmail || "US";
     const clean = raw.split("@")[0];
     const parts = clean.split(/[@._ -]/).filter(Boolean);
     if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
