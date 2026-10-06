@@ -2,7 +2,7 @@
 import { useMemo, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, ChevronDown, Shield, Database, ExternalLink } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, getEmailInitials } from "@/lib/api";
 
 export default function Topbar({
   title,
@@ -89,12 +89,22 @@ export default function Topbar({
   }, [mounted, profile]);
 
   const initials = useMemo(() => {
-    const raw = adminName || adminEmail || "AD";
-    const clean = raw.split("@")[0];
-    const parts = clean.split(/[@._ -]/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return clean.slice(0, 2).toUpperCase();
+    return getEmailInitials(adminEmail, adminName);
   }, [adminName, adminEmail]);
+
+  const [engineLabel, setEngineLabel] = useState<string>("Engine v0.1.0 (Active)");
+
+  useEffect(() => {
+    api.getSystemHealth?.()
+      .then((h: any) => {
+        if (h?.version) {
+          setEngineLabel(`Engine v${h.version} (Active)`);
+        } else if (h?.heuristics_engine) {
+          setEngineLabel(`${h.heuristics_engine} (Active)`);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   return (
     <header className="h-14 px-6 border-b border-slate-200/80 bg-white flex items-center justify-between sticky top-0 z-20">
@@ -111,7 +121,7 @@ export default function Topbar({
         {/* Telemetry pill */}
         <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200 text-[11px] font-mono text-slate-600">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Engine v2.4 (Active)</span>
+          <span>{engineLabel}</span>
         </div>
 
         {/* User Menu */}
@@ -122,28 +132,12 @@ export default function Topbar({
             className="flex items-center gap-2 p-1 pr-2.5 rounded-lg hover:bg-slate-50 border border-slate-200 transition-colors cursor-pointer"
             title={adminEmail ? `${adminName} (${adminEmail})` : adminName}
           >
-            {adminAvatar && !avatarError ? (
-              <img
-                src={adminAvatar}
-                alt={adminName}
-                referrerPolicy="no-referrer"
-                className="w-6 h-6 rounded-md object-cover border border-slate-200 shadow-2xs"
-                onError={(e) => {
-                  if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
-                    e.currentTarget.src = "/avatars/dhanushbs47.png";
-                    return;
-                  }
-                  setAvatarError(true);
-                }}
-              />
-            ) : (
-              <div
-                className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-[10px]"
-                suppressHydrationWarning
-              >
-                {initials}
-              </div>
-            )}
+            <div
+              className="w-6 h-6 rounded-md bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-[10px]"
+              suppressHydrationWarning
+            >
+              {initials}
+            </div>
             <span className="text-xs font-semibold text-slate-800" suppressHydrationWarning>
               {adminName}
             </span>
@@ -153,25 +147,9 @@ export default function Topbar({
           {menuOpen && (
             <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl p-1.5 z-50 shadow-dropdown animate-in fade-in zoom-in-95">
               <div className="px-3 py-2.5 border-b border-slate-100 flex items-center gap-2.5">
-                {adminAvatar && !avatarError ? (
-                  <img
-                    src={adminAvatar}
-                    alt={adminName}
-                    referrerPolicy="no-referrer"
-                    className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
-                    onError={(e) => {
-                      if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
-                        e.currentTarget.src = "/avatars/dhanushbs47.png";
-                        return;
-                      }
-                      setAvatarError(true);
-                    }}
-                  />
-                ) : (
-                  <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0">
-                    {initials}
-                  </div>
-                )}
+                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0">
+                  {initials}
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-slate-900 truncate" suppressHydrationWarning>
                     {adminName}
@@ -195,7 +173,7 @@ export default function Topbar({
                 className="w-full text-left px-3 py-2 mt-1 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer flex items-center justify-between"
               >
                 <span>Operator Settings</span>
-                <span className="text-[10px] text-slate-400 font-mono">⌘,</span>
+                <kbd className="text-[10px] text-slate-400 font-mono bg-slate-100 px-1 py-0.5 rounded border border-slate-200">Ctrl+,</kbd>
               </button>
               <button
                 type="button"

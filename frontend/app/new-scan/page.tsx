@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Play, Link2, Upload, Package, Hash, Loader2,
@@ -91,7 +91,7 @@ export default function NewScanPage() {
   // Configuration options
   const [analysisDepth, setAnalysisDepth] = useState("standard");
   const [riskSensitivity, setRiskSensitivity] = useState("medium");
-  const [selectedModel, setSelectedModel] = useState("random_forest");
+  const [selectedModel, setSelectedModel] = useState("ensemble");
 
   // Additional Checks State
   const [checks, setChecks] = useState({
@@ -102,6 +102,18 @@ export default function NewScanPage() {
     certificate: true,
     review: true,
   });
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem("appshield_preferences");
+      if (stored) {
+        const pref = JSON.parse(stored);
+        if (pref.defaultScanTab && TABS.some((t) => t.key === pref.defaultScanTab)) {
+          setTab(pref.defaultScanTab);
+        }
+      }
+    } catch {}
+  }, []);
 
   const activeTab = TABS.find((t) => t.key === tab)!;
 
@@ -177,14 +189,17 @@ export default function NewScanPage() {
       }
 
       if (result) {
-        const username = api.adminUsername() || "admin";
-        if (!result.user_email) {
-          result.user_email = username;
-          result.scanned_by = username;
+        const currentUserEmail = (api.adminEmail() || "").toLowerCase();
+        if (!result.user_email && currentUserEmail) {
+          result.user_email = currentUserEmail;
+          result.scanned_by = currentUserEmail;
         }
         if (typeof window !== "undefined") {
           try {
             sessionStorage.setItem("appshield_last_scan", JSON.stringify(result));
+            if (currentUserEmail) {
+              sessionStorage.setItem(`appshield_last_scan_${currentUserEmail}`, JSON.stringify(result));
+            }
             if (result.scan_id) {
               sessionStorage.setItem(`appshield_scan_${result.scan_id}`, JSON.stringify(result));
             }
@@ -383,7 +398,7 @@ export default function NewScanPage() {
                   Analysis Pipeline Calibration
                 </h3>
               </div>
-              <span className="text-[11px] font-mono text-slate-500">Heuristics v2.4</span>
+              <span className="text-[11px] font-mono text-slate-500">Forensic Pipeline Active</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -398,10 +413,11 @@ export default function NewScanPage() {
                     onChange={(e) => setSelectedModel(e.target.value)}
                     className="w-full h-8 px-2.5 text-xs font-mono font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-blue-500"
                   >
-                    <option value="random_forest">Random Forest (High Accuracy Ensemble)</option>
-                    <option value="xgboost">XGBoost (Gradient Boosted Decision Trees)</option>
-                    <option value="lightgbm">LightGBM (Fast Tree-Based Classifier)</option>
-                    <option value="catboost">CatBoost (Categorical Feature Boost)</option>
+                    <option value="ensemble">Ensemble Classifier (Multi-Model Consensus — Recommended)</option>
+                    <option value="lightgbm">LightGBM (Top Benchmark Accuracy 99.9%)</option>
+                    <option value="random_forest">Random Forest (Multi-Tree Classifier 99.9%)</option>
+                    <option value="catboost">CatBoost (Categorical Gradient Boost 99.8%)</option>
+                    <option value="xgboost">XGBoost (Extreme Gradient Boost 99.8%)</option>
                   </select>
                 </div>
 

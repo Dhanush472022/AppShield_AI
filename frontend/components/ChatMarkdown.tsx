@@ -1,6 +1,169 @@
 "use client";
 
 import React, { useMemo } from "react";
+import {
+  ShieldCheck,
+  AlertTriangle,
+  ShieldAlert,
+  AlertOctagon,
+  Lightbulb,
+  Clock,
+  Check,
+  X,
+  Search,
+  Sparkles,
+  Zap,
+  Smartphone,
+  Lock,
+  Unlock,
+  Shield,
+  Flame,
+  Info,
+} from "lucide-react";
+
+const EMOJI_TOKEN_REGEX =
+  /(🟢|🟡|🔴|🚨|⚠️|⚠|💡|⏱️|⏱|✅|✓|✔|❌|✖|🛡️|🛡|🔍|🔎|⚡|✨|📱|🔒|🔓|🔥|ℹ️|ℹ|[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}])/gu;
+
+function renderEmojiAsSvg(emojiChar: string, key: string | number): React.ReactNode {
+  switch (emojiChar) {
+    case "🟢":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-emerald-600" title="Safe">
+          <ShieldCheck size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "🟡":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-amber-500" title="Caution">
+          <AlertTriangle size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "🔴":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-rose-600" title="High Risk">
+          <ShieldAlert size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "🚨":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-rose-600" title="Critical Hazard">
+          <AlertOctagon size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "⚠️":
+    case "⚠":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-amber-500" title="Warning">
+          <AlertTriangle size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "💡":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-amber-500" title="Tip">
+          <Lightbulb size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "⏱️":
+    case "⏱":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-slate-500" title="Time">
+          <Clock size={14} />
+        </span>
+      );
+    case "✅":
+    case "✓":
+    case "✔":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-emerald-600" title="Verified">
+          <Check size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "❌":
+    case "✖":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-rose-600" title="Failed">
+          <X size={14} className="stroke-[2.5]" />
+        </span>
+      );
+    case "🛡️":
+    case "🛡":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-blue-600" title="Protected">
+          <Shield size={14} />
+        </span>
+      );
+    case "🔍":
+    case "🔎":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-blue-500" title="Search">
+          <Search size={14} />
+        </span>
+      );
+    case "⚡":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-amber-500" title="Instant">
+          <Zap size={14} />
+        </span>
+      );
+    case "✨":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-blue-500" title="AI Insight">
+          <Sparkles size={14} />
+        </span>
+      );
+    case "📱":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-slate-600" title="Device">
+          <Smartphone size={14} />
+        </span>
+      );
+    case "🔒":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-emerald-600" title="Encrypted">
+          <Lock size={14} />
+        </span>
+      );
+    case "🔓":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-rose-600" title="Unprotected">
+          <Unlock size={14} />
+        </span>
+      );
+    case "🔥":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-rose-500" title="Critical">
+          <Flame size={14} />
+        </span>
+      );
+    case "ℹ️":
+    case "ℹ":
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-blue-500" title="Information">
+          <Info size={14} />
+        </span>
+      );
+    default:
+      return (
+        <span key={key} className="inline-flex items-center align-middle mx-0.5 text-blue-500">
+          <Sparkles size={14} />
+        </span>
+      );
+  }
+}
+
+function renderContentWithSvgIcons(text: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(EMOJI_TOKEN_REGEX);
+  if (parts.length === 1) return text;
+
+  return parts.map((part, index) => {
+    if (!part) return null;
+    if (EMOJI_TOKEN_REGEX.test(part)) {
+      return renderEmojiAsSvg(part, index);
+    }
+    return <React.Fragment key={index}>{part}</React.Fragment>;
+  });
+}
 
 interface ChatMarkdownProps {
   content: string;
@@ -259,7 +422,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
               isUser ? "text-white" : "text-slate-900"
             }`}
           >
-            {token.content}
+            {renderContentWithSvgIcons(token.content)}
           </strong>
         );
       case "italic":
@@ -268,7 +431,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
             key={idx}
             className={`italic ${isUser ? "text-slate-200" : "text-slate-700"}`}
           >
-            {token.content}
+            {renderContentWithSvgIcons(token.content)}
           </em>
         );
       case "bold-italic":
@@ -279,7 +442,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
               isUser ? "text-white" : "text-slate-900"
             }`}
           >
-            {token.content}
+            {renderContentWithSvgIcons(token.content)}
           </strong>
         );
       case "code":
@@ -308,12 +471,16 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
                 : "text-blue-600 hover:text-blue-700"
             }`}
           >
-            {token.text}
+            {renderContentWithSvgIcons(token.text)}
           </a>
         );
       case "text":
       default:
-        return <React.Fragment key={idx}>{token.content}</React.Fragment>;
+        return (
+          <React.Fragment key={idx}>
+            {renderContentWithSvgIcons(token.content)}
+          </React.Fragment>
+        );
     }
   });
 }
@@ -347,13 +514,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
                   block.isNested ? "pl-4" : "pl-0.5"
                 }`}
               >
-                <span
-                  className={`font-bold text-sm leading-[18px] select-none shrink-0 ${
-                    isUser ? "text-blue-400" : "text-blue-600"
-                  }`}
-                >
-                  •
-                </span>
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0 mt-1.5 inline-block" />
                 <div className="flex-1 min-w-0 break-words [overflow-wrap:anywhere]">
                   {renderInline(block.inline, isUser)}
                 </div>

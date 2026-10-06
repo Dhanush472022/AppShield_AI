@@ -1,22 +1,30 @@
 """
 Module 3: APK Static Analysis
-Uses Androguard to parse the manifest, activities, services, receivers,
-permissions, native libs, and API calls of an APK file.
-
-Real production version should run this against Androguard's Analysis object.
-This stub defines the exact extraction contract so a real implementation can
-be dropped in without touching callers (fusion engine, routers, etc).
+Uses Androguard to parse manifest, activities, services, receivers,
+permissions, native libs, and Dalvik API calls of an APK file against
+the modern malware and threat rules dataset.
 """
-from typing import Dict, List
+from typing import Dict, List, Set, Optional
+import json
+import logging
+from pathlib import Path
+from app.config import settings
 
-SUSPICIOUS_API_CALLS = {
-    "sendTextMessage", "getDeviceId", "getSubscriberId", "execHttpRequest",
-    "loadClass", "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader",
-    "Runtime.exec", "getInstalledPackages", "su",
+logger = logging.getLogger(__name__)
+
+# Base API calls to inspect
+DEFAULT_SUSPICIOUS_API_CALLS = {
+    "sendTextMessage", "sendMultipartTextMessage", "getDeviceId", "getSubscriberId",
+    "getSimSerialNumber", "getLine1Number", "execHttpRequest", "loadClass",
+    "DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "dalvik.system.DexFile",
+    "Runtime.exec", "ProcessBuilder", "getInstalledPackages", "su",
+    "AccessibilityService", "AccessibilityNodeInfo", "performAction",
+    "TYPE_APPLICATION_OVERLAY", "Settings.canDrawOverlays",
+    "ContactsContract.Contacts", "CallLog.Calls", "isDebuggerConnected"
 }
 
 # Signatures left by popular Android APK modding, patching, and piracy toolchains
-MOD_FRAMEWORK_SIGNATURES = {
+DEFAULT_MOD_FRAMEWORK_SIGNATURES = {
     "bin.mt.plus": "MT Manager APK tampering toolkit",
     "bin.mt.signature": "MT Manager signature verification bypass",
     "com.chelpus": "Lucky Patcher in-app billing & license bypass",
@@ -27,6 +35,38 @@ MOD_FRAMEWORK_SIGNATURES = {
     "com.saurik.substrate": "Substrate native code injection framework",
     "com.applisto.appcloner": "App Cloner repackaging engine",
 }
+
+_MODERN_RULES_CACHE: Optional[Dict] = None
+
+
+def _load_modern_rules():
+    global _MODERN_RULES_CACHE
+    if _MODERN_RULES_CACHE is not None:
+        return
+
+    _MODERN_RULES_CACHE = {}
+    rules_path = settings.DATASET_ROOT / "apk_static" / "processed" / "modern_malware_api_rules.json"
+    if rules_path.exists():
+        try:
+            with open(rules_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                _MODERN_RULES_CACHE = data.get("vectors", {})
+        except Exception as e:
+            logger.warning(f"Failed to read modern_malware_api_rules.json: {e}")
+
+
+def get_all_suspicious_apis() -> Set[str]:
+    _load_modern_rules()
+    apis = set(DEFAULT_SUSPICIOUS_API_CALLS)
+    if _MODERN_RULES_CACHE:
+        for vec in _MODERN_RULES_CACHE.values():
+            for sig in vec.get("signatures", []):
+                apis.add(sig)
+    return apis
+
+
+SUSPICIOUS_API_CALLS = get_all_suspicious_apis()
+MOD_FRAMEWORK_SIGNATURES = DEFAULT_MOD_FRAMEWORK_SIGNATURES
 
 
 def analyze_apk_static(manifest_data: Dict) -> Dict:
@@ -39,8 +79,10 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
         "mod_signatures": [...]
     }
     """
+    _load_modern_rules()
     api_calls = set(manifest_data.get("api_calls", []))
-    suspicious_hits = api_calls & SUSPICIOUS_API_CALLS
+    all_suspicious = get_all_suspicious_apis()
+    suspicious_hits = api_calls & all_suspicious
     mod_signatures = manifest_data.get("mod_signatures", [])
 
     risk = 0.0
@@ -53,32 +95,88 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
             label = MOD_FRAMEWORK_SIGNATURES.get(sig, "Third-party modding framework")
             reasons.append(f"Detected APK modding signature ({sig}): {label}.")
 
-    # 2. Dynamic bytecode injection
-    dynamic_loaders = {"DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader"} & api_calls
+    # 2. Dynamic bytecode injection (Packers, dynamic droppers)
+    dynamic_loaders = {"DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "dalvik.system.DexFile", "loadDex"} & api_calls
     if dynamic_loaders:
-        risk += 0.25
+        risk += 0.30
         reasons.append(
             f"Uses dynamic Dalvik bytecode loading ({', '.join(dynamic_loaders)}) "
             f"to execute external or unverified code payloads."
         )
 
-    # 3. Suspicious APIs (telephony spying, command execution)
-    other_suspicious = suspicious_hits - dynamic_loaders
-    if other_suspicious:
-        risk += min(0.35, len(other_suspicious) * 0.10)
-        reasons.append(f"Calls {len(other_suspicious)} sensitive runtime API(s): {', '.join(sorted(other_suspicious))}.")
+    # 3. Accessibility Service & Overlay abuse (Banking Trojan signals)
+    accessibility_hits = {"AccessibilityService", "AccessibilityNodeInfo", "performAction", "ACTION_CLICK"} & api_calls
+    if accessibility_hits:
+        risk += 0.35
+        reasons.append(
+            f"Abuses Android Accessibility APIs ({', '.join(accessibility_hits)}) "
+            f"— characteristic of mobile banking Trojans, screen readers, and automated clickers."
+        )
 
-    # 4. Debuggable flag
+    overlay_hits = {"TYPE_APPLICATION_OVERLAY", "TYPE_SYSTEM_ALERT", "Settings.canDrawOverlays"} & api_calls
+    if overlay_hits:
+        risk += 0.25
+        reasons.append(
+            f"Calls screen overlay APIs ({', '.join(overlay_hits)}) — capable of fake login overlay phishing."
+        )
+
+    # 4. Telephony & SMS interception
+    sms_hits = {"sendTextMessage", "sendMultipartTextMessage", "Telephony.Sms"} & api_calls
+    if sms_hits:
+        risk += 0.30
+        reasons.append(
+            f"Uses background SMS transmission APIs ({', '.join(sms_hits)}) — potential toll fraud or OTP theft."
+        )
+
+    # 5. Device ID / Contact exfiltration
+    data_theft = {"getDeviceId", "getSubscriberId", "getSimSerialNumber", "ContactsContract.Contacts", "CallLog.Calls"} & api_calls
+    if data_theft:
+        risk += 0.20
+        reasons.append(f"Harvests sensitive hardware/phonebook identifiers: {', '.join(sorted(data_theft))}.")
+
+    # 6. Notification listener / OTP theft
+    notification_hits = {"NotificationListenerService", "getActiveNotifications", "StatusBarNotification"} & api_calls
+    if notification_hits:
+        risk += 0.30
+        reasons.append(
+            f"Hooks into device notification stream ({', '.join(notification_hits)}) "
+            f"— characteristic of 2FA SMS & banking notification stealers."
+        )
+
+    # 7. Device Admin privilege escalation
+    device_admin_hits = {"DevicePolicyManager", "lockNow", "resetPassword", "wipeData", "ACTION_ADD_DEVICE_ADMIN"} & api_calls
+    if device_admin_hits:
+        risk += 0.30
+        reasons.append(
+            f"Requests Device Administration control ({', '.join(device_admin_hits)}) "
+            f"— used by screen locker ransomware and persistent malware."
+        )
+
+    # 8. Anti-analysis / Root detection
+    anti_analysis = {"isDebuggerConnected", "su", "/system/bin/su", "/system/xbin/su", "checkSuBinary"} & api_calls
+    if anti_analysis:
+        risk += 0.15
+        reasons.append(f"Includes anti-analysis or root evasion mechanisms: {', '.join(sorted(anti_analysis))}.")
+
+    # 9. Battery optimization bypass (Background persistence)
+    battery_hits = {"ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "isIgnoringBatteryOptimizations"} & api_calls
+    if battery_hits:
+        risk += 0.15
+        reasons.append(
+            f"Requests Doze battery whitelist ({', '.join(battery_hits)}) to remain stealthily persistent."
+        )
+
+    # 7. Debuggable flag
     if manifest_data.get("is_debuggable"):
         risk += 0.20
         reasons.append("APK is compiled in debug mode (android:debuggable=true), common in unofficial / test builds.")
 
-    # 5. Reflection / obfuscation
+    # 8. Reflection / obfuscation
     if manifest_data.get("uses_reflection"):
         risk += 0.15
         reasons.append("Uses Java reflection (Class.forName) to obscure API calls from static scanners.")
 
-    # 6. Outdated Android API level
+    # 9. Outdated Android API level
     if manifest_data.get("min_sdk", 21) < 16:
         risk += 0.10
         reasons.append("Targets an obsolete minimum SDK version (< API 16), bypassing modern Android security sandboxes.")

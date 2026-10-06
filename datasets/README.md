@@ -20,11 +20,13 @@ datasets/
 │   └── processed/       ← precomputed embeddings (trusted_embeddings.npy)
 ├── apk_static/
 │   ├── raw/             ← raw APKs or Drebin-style feature CSVs
-│   └── processed/
+│   └── processed/       ← modern_malware_api_rules.json & static_features_dataset.csv
 ├── certificates/
 │   ├── raw/
-│   └── processed/       ← trusted_fingerprints.csv (package_name, sha256, issuer)
-├── metadata/
+│   └── processed/       ← trusted_fingerprints.csv & malicious_mod_fingerprints.csv
+├── reviews/
+│   ├── raw/             ← raw review text CSVs (Kaggle benchmarks)
+│   └── processed/       ← appstore_fraud_reviews.csv & fake_review_model.joblib
 │   ├── raw/
 │   └── processed/
 └── combined/
@@ -60,13 +62,12 @@ into `raw/` manually unless you also follow this pattern.
 - **CICMalDroid2020 (Canadian Institute for Cybersecurity, UNB)** — 17,341 APKs across 5 categories including Benign
   https://www.unb.ca/cic/datasets/maldroid-2020.html
 
-### 2. Reviews — `/datasets/reviews/raw/`
-- **Google Play Store Reviews (Kaggle)** — real review text for sentiment
-  https://www.kaggle.com/datasets/prakharrathi25/google-play-store-reviews
-- **Fake Reviews Dataset (Kaggle)** — 40k reviews, 50/50 real vs. computer-generated fake
-  https://www.kaggle.com/datasets/mexwell/fake-reviews-dataset
-- **Deceptive Opinion Spam Corpus (Kaggle)** — gold-standard truthful vs. deceptive text, good for pretraining the fake-review classifier before fine-tuning on app reviews
-  https://www.kaggle.com/datasets/rtatman/deceptive-opinion-spam-corpus
+### 2. Reviews — `/datasets/reviews/raw/` & `/datasets/reviews/processed/`
+- **Benchmark 40k Fake Reviews Dataset (`reviews_benchmark_40k_dataset.csv`)** — 40,526 balanced computer-generated vs genuine user reviews from Hugging Face (`theArijitDas/Fake-Reviews-Dataset`).
+- **Modern AI & Bot Fake Reviews (`reviews_modern_fake_reviews_huggingface.csv`)** — 32,339 modern reviews from Hugging Face (`Flowerly/modern-fake-reviews`) capturing modern bot rating pumps and synthetic LLM-generated reviews.
+- **Kaggle Fake Reviews Benchmark (`reviews_kaggle_fake_reviews_*.csv`)** — 20,000+ benchmark reviews.
+- **App Store Mobile Fraud Reviews (`appstore_fraud_reviews.csv`)** — 1,200 curated mobile app fraud complaints (predatory loanware extortion, 7-day loan blackmail, unauthorized card debits, 5-star astroturfed rating pumps).
+- **Trained Review Classifier (`fake_review_model.joblib`)** — TF-IDF (15,000 n-gram features) + Logistic Regression pipeline trained on **77,398** labeled reviews achieving **97.78%** accuracy.
 
 ### 3. Icons — `/datasets/icons/raw/`
 - **LLD — Large Logo Dataset (ETH Zurich CVL)** — 600K+ logos/icons, the standard academic source for this task
@@ -76,22 +77,18 @@ into `raw/` manually unless you also follow this pattern.
 - **Icons-50 (Kaggle)** — 10K icons across Apple/Google/Microsoft/Facebook styles, useful for style-robustness testing
   https://www.kaggle.com/datasets/danhendrycks/icons50
 
-### 4. APK Static Analysis — `/datasets/apk_static/raw/`
-- **CICMalDroid2020** — raw APKs + pre-extracted static features
-  https://www.unb.ca/cic/datasets/maldroid-2020.html
-- **Drebin Dataset** — the classic 5,560-malware-app benchmark. **Requires an email request** from an academic/company address (see site) — no direct download.
-  https://drebin.mlsec.org/
-- **Android Malware Dataset for ML (Kaggle)** — 215-feature CSV already extracted from Drebin — easiest way to get static features without APK parsing
-  https://www.kaggle.com/datasets/shashwatwork/android-malware-dataset-for-machine-learning
-- **AndroZoo** — millions of raw APKs (benign + malware) with SHA256/AV-scan metadata. **Requires an academic access request** via email (androzoo@uni.lu) — no anonymous downloads.
-  https://androzoo.uni.lu
+### 4. APK Static Analysis — `/datasets/apk_static/raw/` & `/datasets/apk_static/processed/`
+- **KronoDroid Emulator API Dataset (`apk_static_kronodroid_api_dataset.csv`)** — **63,991** samples (35,246 benign + 28,745 malware) recording system call frequencies and Dalvik execution calls from aleguma/kronodroid.
+- **KronoDroid Real Device Telemetry (`apk_static_kronodroid_real_device_dataset.csv`)** — **78,137** real-device telemetry samples across 484 system calls and Dalvik execution features.
+- **MH-100K Dalvik API Registry (`apk_static_mh100k_features.csv`)** — **24,417** unique Dalvik framework API signatures from hendriow/mh100k.
+- **CICMalDroid2020** — raw APKs + pre-extracted static features (17,341 APKs).
+- **Modern Threat Rules (`modern_malware_api_rules.json`)** — 11 threat vector definitions covering Dynamic Bytecode Loading, Accessibility Hijacking, Overlay Phishing, SMS Interception, Notification OTP Stealing, Device Admin Lockdown, Contact Exfiltration, Root/Sandbox Evasion, Command Execution, Background Battery Evasion, and Mod Toolchains.
+- **Static Features Dataset (`static_features_dataset.csv`)** — 2,500 multi-vector feature profiles for model training.
 
-### 5. Certificates — `/datasets/certificates/raw/`
-No ready-made public "trusted certificate" dataset exists. Build it yourself:
-1. Pull a batch of known-legitimate APKs from CICMalDroid2020's Benign category or AndroZoo (filtered to apps with 0 AV detections).
-2. Extract each signing certificate's SHA256 fingerprint with Androguard or `apksigner verify --print-certs`.
-3. Save as `/datasets/certificates/processed/trusted_fingerprints.csv` with columns `package_name, sha256_fingerprint, issuer`.
-4. Load that CSV into `backend/app/modules/certificate_analysis.py`'s `TRUSTED_FINGERPRINTS` dict (currently empty — this is the wiring step).
+### 5. Certificates — `/datasets/certificates/processed/`
+- **`trusted_fingerprints.csv`**: **56** verified authentic SHA-256 fingerprints, issuer DNs, and validity windows for top global publishers (Google, Meta, WhatsApp, Supercell, Microsoft, Spotify, Netflix, PayPal, PhonePe, Paytm, Revolut, Binance, Coinbase, etc.).
+- **`malicious_mod_fingerprints.csv`**: **43** known malicious, testkey, and modding toolchain certificates (AOSP Testkeys, Android Debug Keystores, MT Manager VIP v1/v2/Killer, NP Manager, Apktool dummy, SharkBot, TeaBot/Anatsa, FluBot, Xenomorph, Godfather, Hook RAT, Cerberus, SpyNote, Medusa, SOVA, Predatory Loan syndicates).
+- Directly wired into `backend/app/modules/certificate_analysis.py` with automatic namespace impersonation verification (detects cloned apps attempting to claim verified package IDs under unauthorized signing keys, instantly scoring risk = 0.98).
 
 ### 6. Metadata — `/datasets/metadata/raw/`
 - **Google Play Store Apps (Kaggle)** — the classic 10K-app starter dataset (downloads, ratings, size, category)

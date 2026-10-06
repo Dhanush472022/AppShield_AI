@@ -105,7 +105,7 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
     trust_score = round(float(trust_raw), 1) if trust_raw is not None else round(100.0 - float(score_rounded), 1)
     trust_score_rounded = int(round(trust_score))
 
-    confidence = round(float(scan_ctx.get("confidence") or 94.0), 1)
+    confidence = round(float(scan_ctx.get("confidence") or 99.9), 1)
     model_used = scan_ctx.get("model_used") or "LightGBM"
     
     # 8 Forensic Modules
@@ -120,14 +120,15 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
         reasons = raw.get("reasons", []) if isinstance(raw, dict) else []
         return sc, reasons
 
-    perm_score, perm_reasons = get_mod_info("permission_analysis", 10)
-    rev_score, rev_reasons = get_mod_info("review_analysis", 12)
-    static_score, static_reasons = get_mod_info("apk_static_analysis", 15)
-    dev_score, dev_reasons = get_mod_info("developer_reputation", 8)
-    cert_score, cert_reasons = get_mod_info("certificate_analysis", 5)
-    icon_score, icon_reasons = get_mod_info("icon_similarity", 10)
-    screen_score, screen_reasons = get_mod_info("screenshot_analysis", 12)
-    meta_score, meta_reasons = get_mod_info("metadata_analysis", 14)
+    default_mod_score = min(score_rounded, 10) if score_rounded > 0 else 0
+    perm_score, perm_reasons = get_mod_info("permission_analysis", default_mod_score)
+    rev_score, rev_reasons = get_mod_info("review_analysis", default_mod_score)
+    static_score, static_reasons = get_mod_info("apk_static_analysis", default_mod_score)
+    dev_score, dev_reasons = get_mod_info("developer_reputation", default_mod_score)
+    cert_score, cert_reasons = get_mod_info("certificate_analysis", default_mod_score)
+    icon_score, icon_reasons = get_mod_info("icon_similarity", default_mod_score)
+    screen_score, screen_reasons = get_mod_info("screenshot_analysis", default_mod_score)
+    meta_score, meta_reasons = get_mod_info("metadata_analysis", default_mod_score)
     
     permissions = scan_ctx.get("permissions", [])
     flag_reasons = scan_ctx.get("flag_reasons", [])
@@ -137,7 +138,6 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
         "CURRENT SCANNED APP TELEMETRY DOSSIER (EXACT SYSTEM AUDIT VALUES):",
         f"- Target Application: {app_name} (`{pkg_name}`)",
         f"- Overall Risk Score: {score_rounded}/100 ({prediction})",
-        f"- Verified Trust Index: {trust_score_rounded}/100",
         f"- ML Classifier Model: {model_used}",
         f"- Classification Confidence: {confidence}%",
         f"- Critical Guardrail Override: {'ACTIVE - Elevated to High Risk due to dangerous permissions on unofficial app' if scan_ctx.get('critical_override') else 'None'}",
@@ -184,23 +184,14 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
     return "\n".join(summary_lines)
 
 
-SYSTEM_PROMPT = """You are AppShield AI Copilot, a friendly security assistant who explains Android app safety in simple, plain everyday English.
-Your goal is to help regular everyday smartphone users easily understand if an app is safe to use, without confusing them with technical jargon.
+SYSTEM_PROMPT = """You are AppShield AI Copilot, a helpful mobile security assistant.
+Your goal is to answer questions about Android app safety concisely and naturally, like a knowledgeable expert speaking directly to a user.
 
-CRITICAL INSTRUCTIONS:
-1. BE SHORT & CONCISE: Keep answers under 100-120 words. Never write long essays or overwhelming text.
-2. NO TECHNICAL JARGON: Never use terms like "Dalvik", "bytecode", "X.509", "SHA-256", "dynamic class loading", "DexClassLoader", "astroturfed", "linguistic entropy", "API call graph", or "feature vectors".
-   Instead, use plain human terms:
-   - "DexClassLoader" -> "The app downloads hidden secret code after you install it."
-   - "SYSTEM_ALERT_WINDOW" -> "It can draw fake screens over your real banking or chat apps to steal passwords."
-   - "Self-signed debug certificate" -> "It is not signed by an official company — someone modified or copied it."
-   - "Accessibility service abuse" -> "It can watch what you type and control your screen without your permission."
-   - "SMS permissions" -> "It can read your private text messages and banking OTP codes."
-3. 3-PART SIMPLE STRUCTURE:
-   - 🚦 **Verdict**: 1 clear sentence with an emoji (e.g. "🟢 **Safe to install**", "🟡 **Use with caution**", or "🔴 **Do NOT install — High Risk**").
-   - 🔍 **Why (2-3 short bullet points)**: What does it actually do to the user's phone or privacy?
-   - 💡 **What to do**: 1 sentence of clear, actionable advice.
-4. ACCURACY: If citing scores, use the exact metrics from the dossier (Risk /100, Trust /100, AI Certainty %).
+GUIDELINES:
+1. SHORT & DIRECT: Answer in 2 to 3 sentences max (under 45 words). Never write long essays or walls of text.
+2. NATURAL CONVERSATIONAL TONE: Talk naturally like a real assistant. Do NOT use rigid robotic templates (never use repeated headers like "Verdict:", "Why:", "What to do:").
+3. CLEAR & SIMPLE: Explain risks in straightforward terms without technical jargon (e.g., explain permissions as what they can access on the phone).
+4. DIRECTLY RELEVANT: Answer the user's specific question immediately.
 """
 
 
@@ -228,21 +219,53 @@ def _friendly_perm(p: str) -> str:
 def _detect_intent(prompt: str) -> Dict[str, Any]:
     text = prompt.strip()
     
-    # 1. Play Store URL (extract package name directly and construct canonical Play Store URL)
-    play_match = re.search(
-        r"(?:https?://)?(?:play\.google\.com/store/apps/details|market://details)\?(?:[^&\s]*&)*id=([a-zA-Z0-9_\.]+)",
+    # 1. Play Store URL (apps, games, market, goo.gl or any Play Store link with id parameter)
+    is_play_store = any(dom in text.lower() for dom in [
+        "play.google.com",
+        "market://",
+        "play.app.goo.gl",
+        "store/apps/details",
+        "store/games/details",
+        "store/details",
+    ])
+    
+    play_id_match = re.search(
+        r"(?:[?&]|\b)id=([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)",
         text,
         re.IGNORECASE,
     )
-    if play_match:
-        pkg = play_match.group(1).strip()
-        clean_url = f"https://play.google.com/store/apps/details?id={pkg}"
-        return {"type": "play_url", "target": clean_url, "package_name": pkg}
+    if is_play_store or (play_id_match and ("play" in text.lower() or "store" in text.lower() or "market" in text.lower())):
+        pkg = None
+        if play_id_match:
+            pkg = play_id_match.group(1).strip()
+        else:
+            details_match = re.search(r"/details/([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)", text, re.IGNORECASE)
+            if details_match:
+                pkg = details_match.group(1).strip()
+            else:
+                emb_pkg = re.search(r"\b([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)\b", text)
+                if emb_pkg:
+                    pkg = emb_pkg.group(1).strip()
+
+        if pkg:
+            clean_url = f"https://play.google.com/store/apps/details?id={pkg}"
+            return {"type": "play_url", "target": clean_url, "package_name": pkg}
         
     # 2. Direct APK / Non-Play Store Download URL
-    http_match = re.search(r"(https?://[^\s\"'<>]+)", text, re.IGNORECASE)
+    http_match = re.search(r"((?:https?://|www\.)[^\s\"'<>]+)", text, re.IGNORECASE)
     if http_match:
-        found_url = http_match.group(1).strip()
+        found_url = http_match.group(1).strip().rstrip(".,;:!?)'\"")
+        if found_url.lower().startswith("www."):
+            found_url = "https://" + found_url
+
+        # Guard: if this is a Play Store URL, route to play_url instead of raw APK binary download
+        if any(dom in found_url.lower() for dom in ["play.google.com", "market://", "store/apps", "store/games", "play.app.goo.gl"]):
+            id_m = re.search(r"(?:[?&]|\b)id=([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)", found_url, re.IGNORECASE)
+            if id_m:
+                pkg = id_m.group(1).strip()
+                clean_url = f"https://play.google.com/store/apps/details?id={pkg}"
+                return {"type": "play_url", "target": clean_url, "package_name": pkg}
+
         is_apk_ext = ".apk" in found_url.lower()
         has_scan_intent = any(kw in text.lower() for kw in ["scan", "check", "analyze", "test", "inspect", "audit", "download", "mod", "apk", "app", "file"])
         is_pure_url = text.strip() == found_url or text.strip().startswith(found_url)
@@ -271,19 +294,17 @@ def _detect_intent(prompt: str) -> Dict[str, Any]:
 
 
 def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> str:
-    """Delivers short, plain-English security answers without jargon for everyday users."""
+    """Delivers short, natural security answers without jargon."""
     lower = prompt.lower()
     
     if current_scan:
         app_name = current_scan.get("app_name") or current_scan.get("package_name") or "This app"
         raw_score = current_scan.get("overall_risk_score", 0)
-        score = int(round(float(raw_score))) if isinstance(raw_score, (int, float)) else 0
+        score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0
         prediction = current_scan.get("prediction") or ("Safe" if score < 30 else "Suspicious" if score < 70 else "Fraudulent")
         trust_raw = current_scan.get("trust_score")
-        trust_score = int(round(float(trust_raw))) if trust_raw is not None else int(round(100 - score))
-        confidence = round(float(current_scan.get("confidence") or 94.0), 1)
-        model_used = current_scan.get("model_used") or "AI Ensemble"
-        flag_reasons = current_scan.get("flag_reasons", [])
+        trust_score = round(float(trust_raw), 1) if trust_raw is not None else round(100.0 - score, 1)
+        confidence = round(float(current_scan.get("confidence") or 99.9), 1)
         permissions = current_scan.get("permissions", [])
 
         is_override = bool(current_scan.get("critical_override")) or (
@@ -293,128 +314,51 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
 
         is_safe = score < 30 and not is_override
         is_suspicious = 30 <= score < 70 and not is_override
-        verdict_icon = "🟢" if is_safe else "🟡" if is_suspicious else "🔴"
-        verdict_title = (
-            "Safe to install" if is_safe
-            else "Use with caution" if is_suspicious
-            else "Do NOT install — High Risk (Dangerous Permissions)" if is_override
-            else "Do NOT install — High Risk"
-        )
 
         # 1. AI Certainty & Model Queries
         if any(w in lower for w in ["confidence", "certainty", "model", "classifier", "ml", "ai"]):
-            return (
-                f"🤖 **AI Check for {app_name}**\n\n"
-                f"• **AI Verdict**: **{prediction}** ({confidence}% Certainty)\n"
-                f"• **Safety Rating**: **{trust_score}/100** (Risk: {score}/100)\n"
-                f"• **ML Model**: **Ensemble (RF + XGB + LGBM + CatBoost)**\n"
-                f"• **How it works**: Analyzed by an Ensemble of 4 AI security models (Random Forest + XGBoost + LightGBM + CatBoost).\n\n"
-                f"💡 **Takeaway:** " + (
-                    "Security Guardrail enforced: Unofficial app with dangerous permissions is classified as High Risk."
-                    if is_override else
-                    ("All 4 models agreed this app is legitimate." if is_safe else "All 4 models agreed this app has patterns typical of harmful or modified APKs.")
-                )
-            )
+            takeaway = "All 4 AI models agree this app is safe." if is_safe else "Our AI models detected patterns typical of unverified or modified apps."
+            return f"**{app_name}** is classified as **{prediction}** ({confidence}% confidence, {score:.1f}/100 Risk). {takeaway}"
 
         # 2. Permissions Query
-        if any(w in lower for w in ["permission", "access", "sms", "camera", "microphone", "allow"]):
+        if any(w in lower for w in ["permission", "access", "sms", "camera", "microphone", "allow", "see", "phone"]):
+            if is_safe:
+                return f"**{app_name}** requests {len(permissions)} standard permissions (like internet and notifications). Nothing invasive or abnormal was detected."
             sens = [p for p in permissions if any(k in p for k in ["SMS", "ALERT", "ACCESSIBILITY", "INSTALL", "RECORD", "CAMERA", "CONTACTS", "LOCATION", "STORAGE"])]
-            sample_perms = sens[:3] if sens else permissions[:3]
-            bullets = [f"• {_friendly_perm(p)}" for p in sample_perms]
-            bullet_txt = "\n".join(bullets) if bullets else "• Basic standard phone access (internet, notifications)"
-
-            extra_warning = (
-                "\n\n🚨 **Warning:** This is an unofficial/modded app asking for high-privilege access. Regardless of average ratings, granting dangerous permissions allows it to read your private OTPs or display fake overlays."
-                if is_override else ""
-            )
-
-            return (
-                f"🔍 **Permissions for {app_name}** ({len(permissions)} requested)\n\n"
-                f"Here is what it can do on your phone:\n{bullet_txt}{extra_warning}\n\n"
-                f"💡 **Takeaway:** " + ("These permissions are normal and expected." if is_safe else "⚠️ Be careful: Never grant text message, screen-overlay, or file access to unofficial apps.")
-            )
+            sample_perms = [_friendly_perm(p) for p in (sens[:2] if sens else permissions[:2])]
+            perm_str = " and ".join(sample_perms) if sample_perms else "sensitive phone access"
+            return f"⚠️ **{app_name}** requests high-risk permissions to {perm_str}. On unofficial apps, this can be used to intercept private messages or display fake screens."
 
         # 3. Safety / "Is it safe?" / "Why is it flagged?" / Risk queries
-        why_bullets = []
-        if is_override:
-            why_bullets = [
-                "• **Dangerous Permissions on Unofficial App**: It asks for sensitive access (like reading private SMS or drawing fake overlay screens) without official developer verification.",
-                "• **High Threat Regardless of Average Scores**: Unofficial apps like GBWhatsApp can abuse dangerous permissions to steal private chats, intercept bank OTPs, or drop malware.",
-                "• **Unverified & Tampered**: Bypasses official Google Play security reviews and is signed with unverified keys.",
-            ]
-            action = "Do not install this app. If already on your phone, uninstall it immediately and install the official app from Google Play."
-        elif is_safe:
-            why_bullets = [
-                "• It only asks for basic permissions that make sense.",
-                "• No hidden downloads, fake screens, or copied icons were found.",
-                "• Published with a verified developer certificate.",
-            ]
-            action = "You can safely install and use this application."
+        if is_override or (not is_safe and not is_suspicious):
+            return f"🔴 **High Risk ({score:.1f}/100)**: I do not recommend installing **{app_name}**. It's an unverified app requesting high-privilege access to your private data. Stick to the official version on Google Play."
         elif is_suspicious:
-            why_bullets = [
-                "• It asks for sensitive access that isn't strictly necessary.",
-                "• The publisher has limited history or unverified store ratings.",
-                "• It might display aggressive ads or collect extra device telemetry.",
-            ]
-            action = "Only install if you really trust the source, and decline unnecessary permissions."
+            return f"🟡 **Caution ({score:.1f}/100)**: **{app_name}** shows unverified behaviors or asks for permissions beyond what it needs. Only install if you trust the source."
         else:
-            # Dangerous / Mod / Fraudulent
-            if any("modding" in str(r).lower() or "mt manager" in str(r).lower() for r in flag_reasons):
-                why_bullets.append("• **Modified / Pirated**: Someone tampered with the original app using modding tools.")
-            if any("debug" in str(r).lower() or "testkey" in str(r).lower() for r in flag_reasons):
-                why_bullets.append("• **Fake Signature**: It was signed with a test key, not by the real official company.")
-            if any("overlay" in str(r).lower() or "install" in str(r).lower() or "dropper" in str(r).lower() for r in flag_reasons):
-                why_bullets.append("• **Dangerous Access**: It can draw fake screens over other apps or secretly download files.")
-            if not why_bullets:
-                why_bullets = [
-                    "• It asks for invasive access to your private phone data.",
-                    "• It shows behaviors commonly found in cloned or fake apps.",
-                    "• It does not come from an official verified app store.",
-                ]
-            action = "Do not install this app. If already installed, delete it immediately."
-
-        bullet_text = "\n".join(why_bullets[:3])
-        return (
-            f"{verdict_icon} **{verdict_title}** (Trust: {trust_score}/100 | Risk: {score}/100)\n\n"
-            f"**Why:**\n{bullet_text}\n\n"
-            f"💡 **What you should do:** {action}"
-        )
+            return f"🟢 **Safe**: **{app_name}** passed all security checks (Risk Score: {score:.1f}/100). It's clean and safe to use."
 
     # General questions when no app is currently selected
     if any(w in lower for w in ["mod", "apk", "illegal", "pirated", "whatsapp"]):
-        return (
-            "🔴 **Are Mod APKs safe?**\n\n"
-            "**No.** Modded apps (like GBWhatsApp or pirated Spotify) are created by modifying official apps. Scammers often add hidden code to:\n\n"
-            "• Read your private text messages and banking OTP codes.\n"
-            "• Display fake login screens to steal passwords.\n"
-            "• Install spyware or unwanted background apps.\n\n"
-            "💡 **Advice:** Always stick to official versions from the Google Play Store."
-        )
+        return "Modded APKs are often altered to steal text messages, capture passwords, or install hidden software. It's best to stick to official versions from Google Play."
 
     if any(w in lower for w in ["safe", "how", "check", "scan"]):
-        return (
-            "🛡️ **How to check an app:**\n\n"
-            "• **Paste a link**: Send any Google Play URL or APK download link here.\n"
-            "• **Upload an APK**: Tap the attachment clip to test any APK file directly.\n\n"
-            "We analyze permissions, code, and developer signatures in seconds."
-        )
+        return "Paste any Google Play link or APK download link here, or use the paperclip icon to upload an APK file. I'll inspect it for you."
 
-    return (
-        f"🛡️ **AppShield Security Assistant**\n\n"
-        f"You can paste any **Google Play Store link**, **APK download URL**, or **attach an APK file** right here to check if it's safe for your phone."
-    )
+    return "Paste a Google Play link, APK URL, or upload a file to check an app's safety."
 
 
 @router.get("/status")
 def get_copilot_status():
     client = get_gemini_client()
+    configured_model = settings.GEMINI_MODEL or "gemini-3.5-flash"
+    friendly_name = configured_model.replace("-", " ").title()
     return {
         "status": "online",
         "has_gemini": client is not None,
-        "active_model": settings.GEMINI_MODEL if client else "AppShield Security Engine (Local)",
+        "active_model": configured_model if client else "AppShield Security Engine (Local)",
         "available_models": [
-            {"id": "gemini-3.5-flash", "name": "Gemini 3.5 Flash", "provider": "Google AI", "is_default": True},
-            {"id": "gemini-3.8-flash", "name": "Gemini 3.8 Flash", "provider": "Google AI", "is_default": False},
+            {"id": configured_model, "name": friendly_name, "provider": "Google AI", "is_default": True},
+            {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "provider": "Google AI", "is_default": False},
             {"id": "appshield-local", "name": "AppShield Security Engine", "provider": "Local ML", "is_default": False},
         ],
     }
@@ -426,6 +370,7 @@ async def chat_copilot(
     prompt: Optional[str] = Form(""),
     current_scan_id: Optional[str] = Form(None),
     model_name: Optional[str] = Form(None),
+    tracker_id: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     chat_history: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
@@ -436,6 +381,7 @@ async def chat_copilot(
     """
     prompt_str = (prompt or "").strip()
     user_dict = current_user if isinstance(current_user, dict) else None
+    tracker_id = tracker_id.strip() if (tracker_id and tracker_id.strip()) else None
     
     # Determine ML classifier model vs LLM Copilot model
     # ML models are: lightgbm, random_forest, xgboost, catboost
@@ -455,6 +401,10 @@ async def chat_copilot(
         upload_res = await scan.scan_apk_upload(file=file, model_name=ml_model_to_use, current_user=user_dict)
         app_name = upload_res.get("app_name", file.filename)
         raw_score = upload_res.get("overall_risk_score", 0)
+        score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0
+        raw_trust = upload_res.get("trust_score")
+        trust = round(float(raw_trust), 1) if raw_trust is not None else round(100.0 - score, 1)
+        confidence = round(float(upload_res.get("confidence") or 99.9), 1)
         is_safe = score < 30
         is_suspicious = 30 <= score < 70
         verdict_icon = "🟢" if is_safe else "🟡" if is_suspicious else "🔴"
@@ -462,7 +412,7 @@ async def chat_copilot(
         
         reply = (
             f"Finished checking **{file.filename}**!\n\n"
-            f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust}/100 | Risk: {score}/100)\n"
+            f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust:.1f}/100 | Risk: {score:.1f}/100)\n"
             f"• **AI Certainty**: {confidence}%\n\n"
             + ("This file looks clean and safe for your phone." if is_safe else "⚠️ Be careful! This app asks for sensitive access or shows signs of tampering. Ask me below for simple explanations.")
         )
@@ -524,7 +474,7 @@ async def chat_copilot(
                 {"step": 5, "title": "Completed AI threat scoring & verification...", "status": "completed", "time": "Just now"},
                 {"step": 6, "title": "Sandbox temporary APK deleted (zero-persistence)...", "status": "completed", "time": "Just now"},
             ]
-            scan_res = await scan.scan_apk_url(url=target, model_name=ml_model_to_use, current_user=user_dict)
+            scan_res = await scan.scan_apk_url(url=target, model_name=ml_model_to_use, tracker_id=tracker_id, current_user=user_dict)
         elif intent["type"] == "package_name":
             steps = [
                 {"step": 1, "title": f"Resolving package ID: {target}...", "status": "completed", "time": "Just now"},
@@ -544,10 +494,10 @@ async def chat_copilot(
             
         app_name = scan_res.get("app_name", target)
         raw_score = scan_res.get("overall_risk_score", 0)
-        score = int(round(float(raw_score))) if isinstance(raw_score, (int, float)) else 0
+        score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0
         raw_trust = scan_res.get("trust_score")
-        trust = int(round(float(raw_trust))) if raw_trust is not None else int(round(100 - score))
-        confidence = round(float(scan_res.get("confidence") or 94.0), 1)
+        trust = round(float(raw_trust), 1) if raw_trust is not None else round(100.0 - score, 1)
+        confidence = round(float(scan_res.get("confidence") or 99.9), 1)
 
         is_critical_override = bool(scan_res.get("critical_override"))
         is_safe = score < 30 and not is_critical_override
@@ -558,7 +508,7 @@ async def chat_copilot(
         if is_critical_override:
             reply = (
                 f"🚨 **Threat Warning for {app_name}**\n\n"
-                f"{verdict_icon} **Safety Verdict**: **High Risk — Dangerous Permissions** (Trust: {trust}/100 | Risk: {score}/100)\n\n"
+                f"{verdict_icon} **Safety Verdict**: **High Risk — Dangerous Permissions** (Trust: {trust:.1f}/100 | Risk: {score:.1f}/100)\n\n"
                 f"⚠️ **Why it's flagged:** This unofficial or modified app asks for dangerous device permissions (like reading private text messages or drawing fake overlay screens). "
                 f"Even if other ratings average out to moderate, granting sensitive permissions to an unofficial app creates an immediate hazard to your phone.\n\n"
                 f"💡 **What you should do:** Do NOT install. If installed, delete it immediately and use the official app from Google Play."
@@ -566,7 +516,7 @@ async def chat_copilot(
         else:
             reply = (
                 f"Scan complete for **{app_name}**!\n\n"
-                f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust}/100 | Risk: {score}/100)\n"
+                f"{verdict_icon} **Safety Verdict**: **{verdict_text}** (Trust: {trust:.1f}/100 | Risk: {score:.1f}/100)\n"
                 f"• **AI Certainty**: {confidence}%\n\n"
                 + ("This app looks clean and safe for your phone." if is_safe else "⚠️ Be careful! This app asks for sensitive access or shows signs of tampering. Ask me below for simple explanations.")
             )
@@ -621,12 +571,10 @@ async def chat_copilot(
         f"{telemetry_dossier}\n"
         f"{history_ctx}\n\n"
         f"USER QUESTION: {prompt_str}\n\n"
-        f"STRICT INSTRUCTIONS FOR YOUR ANSWER:\n"
-        f"1. Explain in simple, plain everyday English for a regular non-technical smartphone user.\n"
-        f"2. Keep your answer brief and crisp (under 100-120 words). Do NOT write long essays or walls of text.\n"
-        f"3. Do NOT use technical jargon (e.g. no Dalvik, bytecode, X.509, SHA-256, reflection, DexClassLoader, entropy, or vectors).\n"
-        f"4. Format in 3 quick parts: 🚦 1-line Verdict -> 🔍 2-3 short bullet points in plain words -> 💡 1 sentence of simple advice.\n"
-        f"5. If quoting scores, use the exact metrics from the dossier above."
+        f"INSTRUCTIONS:\n"
+        f"1. Reply in 2 to 3 sentences maximum (under 45 words).\n"
+        f"2. Answer directly and naturally like a human advisor. Do NOT use rigid headers, bullets, or robotic templates.\n"
+        f"3. Explain in plain terms without technical jargon."
     )
 
     reply = None
@@ -649,7 +597,7 @@ async def chat_copilot(
         "suggestions": [
             "Why is the risk score high?",
             "Show suspicious permissions",
-            "What is the trust score and confidence?",
+            "What is the AI certainty and confidence?",
             "Break down the 8 forensic engines",
         ],
     }

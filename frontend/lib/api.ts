@@ -32,7 +32,7 @@ function getAdminUsername() {
   const payload = getAdminPayload();
   if (typeof payload?.username === "string" && payload.username) return payload.username;
   if (typeof payload?.sub === "string" && payload.sub) return payload.sub.split("@")[0];
-  return "admin";
+  return "";
 }
 
 function getAdminEmail() {
@@ -42,7 +42,7 @@ function getAdminEmail() {
     if (typeof payload.sub === "string" && payload.sub.includes("@")) return payload.sub;
     if (typeof payload.sub === "string" && payload.sub) return `${payload.sub}@appshield.ai`;
   }
-  return "admin@appshield.ai";
+  return "";
 }
 
 function getAdminFullName() {
@@ -54,21 +54,65 @@ function getAdminFullName() {
     const userPart = email.split("@")[0];
     return userPart.charAt(0).toUpperCase() + userPart.slice(1);
   }
-  return "User";
+  return payload ? "User" : "";
+}
+
+export function getEmailInitials(email?: string | null, name?: string | null): string {
+  const cleanEmail = (email || "").trim().toLowerCase();
+  const cleanName = (name || "").trim();
+
+  // If email is explicitly admin or starts with admin@
+  if (cleanEmail === "admin" || cleanEmail.startsWith("admin@")) {
+    return "SA";
+  }
+
+  // If full name is provided with 2+ words (e.g. "Security Analyst" -> SA)
+  if (cleanName && !cleanName.includes("@") && cleanName.toLowerCase() !== "system administrator") {
+    const nameParts = cleanName.split(/\s+/).filter(Boolean);
+    if (nameParts.length >= 2) {
+      return (nameParts[0][0] + nameParts[1][0]).toUpperCase();
+    }
+  }
+
+  if (cleanEmail) {
+    const localPart = cleanEmail.split("@")[0] || "";
+    const lettersOnly = localPart.replace(/[^a-z]/g, "");
+
+    // Check if initials pattern matches
+    if (lettersOnly.includes("bs") && lettersOnly.length > 2) {
+      return (lettersOnly[0] + "b").toUpperCase();
+    }
+
+    // Check if separated by dots, dashes, underscores (e.g. john.doe -> JD)
+    const separatedParts = localPart.split(/[\._\-+]/).filter(Boolean);
+    if (separatedParts.length >= 2) {
+      const p1 = separatedParts[0].replace(/[^a-z]/g, "");
+      const p2 = separatedParts[1].replace(/[^a-z]/g, "");
+      if (p1 && p2) {
+        return (p1[0] + p2[0]).toUpperCase();
+      }
+    }
+
+    if (lettersOnly.length >= 2) {
+      return lettersOnly.slice(0, 2).toUpperCase();
+    }
+    if (localPart.length >= 2) {
+      return localPart.slice(0, 2).toUpperCase();
+    }
+  }
+
+  if (cleanName && !cleanName.includes("@")) {
+    const nameParts = cleanName.split(/\s+/).filter(Boolean);
+    if (nameParts.length >= 2) {
+      return (nameParts[0][0] + nameParts[1][0]).toUpperCase();
+    }
+    return cleanName.slice(0, 2).toUpperCase();
+  }
+
+  return "SA";
 }
 
 function getAdminAvatar() {
-  const email = getAdminEmail();
-  if (email && (email.toLowerCase().includes("dhanushbs.tech") || email.toLowerCase().includes("dhanushbs47") || email.toLowerCase().includes("dhanush"))) {
-    return "/avatars/dhanushbs47.png";
-  }
-  const payload = getAdminPayload();
-  if (payload?.avatar_url) {
-    if (payload.avatar_url.includes("googleusercontent.com") && email && (email.toLowerCase().includes("dhanushbs.tech") || email.toLowerCase().includes("dhanush"))) {
-      return "/avatars/dhanushbs47.png";
-    }
-    return payload.avatar_url;
-  }
   return null;
 }
 
@@ -76,14 +120,30 @@ function getAdminRole() {
   const payload = getAdminPayload();
   if (!payload) return "User";
   const email = (payload.email || payload.sub || "").toLowerCase();
-  if (email === "dhanushbs.tech@gmail.com" || payload.role === "admin" || payload.role === "super_admin" || payload.sub === "admin") {
+  if (email.startsWith("admin@") || email === "admin" || payload.role === "admin" || payload.role === "super_admin" || payload.sub === "admin") {
     return "Administrator";
   }
   return "User";
 }
 
+export function clearUserSessionScans() {
+  if (typeof window === "undefined") return;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && (k.startsWith("appshield_scan_") || k.startsWith("appshield_last_scan"))) {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+    window.sessionStorage.removeItem("appshield_last_scan");
+  } catch {}
+}
+
 function setAdminToken(token: string, remember: boolean) {
   if (typeof window === "undefined") return;
+  clearUserSessionScans();
   if (remember) {
     window.localStorage.setItem(ADMIN_TOKEN_KEY, token);
     window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
@@ -97,6 +157,7 @@ function clearAdminToken() {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ADMIN_TOKEN_KEY);
   window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  clearUserSessionScans();
 }
 
 function withAuth(headers: HeadersInit = {}) {
@@ -154,9 +215,12 @@ export const api = {
       if (result?.access_token) {
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
-          window.sessionStorage.removeItem("appshield_last_scan");
+          clearUserSessionScans();
         }
         setAdminToken(result.access_token, remember);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("appshield_user_changed"));
+        }
       }
       return result;
     } catch (err: any) {
@@ -166,9 +230,12 @@ export const api = {
         const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
-          window.sessionStorage.removeItem("appshield_last_scan");
+          clearUserSessionScans();
         }
         setAdminToken(mockToken, remember);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("appshield_user_changed"));
+        }
         return { access_token: mockToken, token_type: "bearer" };
       }
       throw err;
@@ -188,30 +255,35 @@ export const api = {
       if (result?.access_token) {
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
-          window.sessionStorage.removeItem("appshield_last_scan");
+          clearUserSessionScans();
         }
         setAdminToken(result.access_token, remember);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("appshield_user_changed"));
+        }
       }
       return result;
     } catch (err: any) {
       if (err?.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
         const userEmail = username.includes("@") ? username : `${username}@appshield.ai`;
-        const isDhanush = userEmail.toLowerCase().includes("dhanush");
         const payload = {
           sub: userEmail,
           email: userEmail,
           username,
-          avatar_url: isDhanush ? "/avatars/dhanushbs47.png" : null,
-          role: username === "admin" || userEmail.toLowerCase() === "dhanushbs.tech@gmail.com" ? "admin" : "user",
+          avatar_url: null,
+          role: username === "admin" || userEmail.startsWith("admin@") ? "admin" : "user",
           exp: 9999999999,
         };
         const b64 = btoa(JSON.stringify(payload));
         const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
-          window.sessionStorage.removeItem("appshield_last_scan");
+          clearUserSessionScans();
         }
         setAdminToken(mockToken, remember);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("appshield_user_changed"));
+        }
         return { access_token: mockToken, token_type: "bearer" };
       }
       throw err;
@@ -221,19 +293,12 @@ export const api = {
   logoutAdmin: () => {
     if (typeof window !== "undefined") {
       window.sessionStorage.setItem("appshield_logged_out", "1");
-      window.sessionStorage.removeItem("appshield_last_scan");
-      try {
-        const toRemove: string[] = [];
-        for (let i = 0; i < window.sessionStorage.length; i++) {
-          const k = window.sessionStorage.key(i);
-          if (k && (k.startsWith("appshield_scan_") || k.startsWith("appshield_last_scan"))) {
-            toRemove.push(k);
-          }
-        }
-        toRemove.forEach((k) => window.sessionStorage.removeItem(k));
-      } catch {}
+      clearUserSessionScans();
     }
     clearAdminToken();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_user_changed"));
+    }
   },
   isAdminAuthenticated: () => {
     const token = getAdminToken();
@@ -241,8 +306,10 @@ export const api = {
   },
   adminUsername: () => getAdminUsername(),
   adminEmail: () => getAdminEmail(),
-  adminAvatar: () => getAdminAvatar(),
+  adminAvatar: () => null,
   adminFullName: () => getAdminFullName(),
+  adminInitials: () => getEmailInitials(getAdminEmail(), getAdminFullName()),
+  getEmailInitials,
   adminRole: () => getAdminRole(),
   getCurrentUser: async () => {
     try {
@@ -267,6 +334,16 @@ export const api = {
     }
     return res;
   },
+  changePassword: async (currentPassword: string, newPassword: string) => {
+    return await request("/api/auth/change-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+  },
   switchUser: async (email: string, fullName?: string) => {
     try {
       const res = await request("/api/auth/switch-user", {
@@ -283,15 +360,13 @@ export const api = {
       return res;
     } catch (err: any) {
       const cleanEmail = email.trim().toLowerCase();
-      const isDhanush = cleanEmail === "dhanushbs.tech@gmail.com";
-      const avatarUrl = isDhanush ? "/avatars/dhanushbs47.png" : null;
       const payload = {
         sub: cleanEmail,
         email: cleanEmail,
         username: cleanEmail.split("@")[0],
-        full_name: fullName || (isDhanush ? "Dhanush B S" : cleanEmail.split("@")[0].toUpperCase()),
-        avatar_url: avatarUrl,
-        role: isDhanush || cleanEmail === "admin" ? "admin" : "user",
+        full_name: fullName || cleanEmail.split("@")[0].toUpperCase(),
+        avatar_url: null,
+        role: cleanEmail.includes("admin") ? "admin" : "user",
         exp: 9999999999,
       };
       const b64 = btoa(JSON.stringify(payload));
@@ -431,13 +506,31 @@ export const api = {
 
   copilotStatus: () => request("/api/copilot/status"),
 
-  copilotChat: (prompt: string, currentScanId?: string, modelName?: string, file?: File, chatHistory?: string) => {
+  copilotChat: (
+    prompt: string,
+    currentScanId?: string,
+    modelName?: string,
+    file?: File,
+    chatHistory?: string,
+    trackerId?: string
+  ) => {
     const form = new FormData();
     if (prompt) form.append("prompt", prompt);
     if (currentScanId) form.append("current_scan_id", currentScanId);
     if (modelName) form.append("model_name", modelName);
     if (file) form.append("file", file);
     if (chatHistory) form.append("chat_history", chatHistory);
+    if (trackerId) form.append("tracker_id", trackerId);
     return request("/api/copilot/chat", { method: "POST", body: form }, 600000);
   },
+
+  getSystemHealth: () => request("/api/health"),
+
+  logout: () => {
+    clearAdminToken();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_user_changed"));
+    }
+  },
 };
+

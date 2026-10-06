@@ -19,13 +19,34 @@ from google_play_scraper import app, reviews
 
 
 def extract_package_name(play_url: str) -> str:
-    parsed = urlparse(play_url)
+    cleaned = str(play_url).strip()
+
+    # 1. Direct package name passed (e.g. com.gryphline.endfield.gp)
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+$", cleaned):
+        return cleaned
+
+    # 2. Extract id parameter from query string
+    id_match = re.search(r"(?:[?&]|\b)id=([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)", cleaned, re.IGNORECASE)
+    if id_match:
+        return id_match.group(1)
+
+    # 3. Standard URL parse fallback
+    url_to_parse = cleaned if "://" in cleaned else f"https://{cleaned}"
+    parsed = urlparse(url_to_parse)
     qs = parse_qs(parsed.query)
-    if "id" in qs:
+    if "id" in qs and qs["id"]:
         return qs["id"][0]
-    match = re.search(r"/details/([\w.]+)", play_url)
+
+    # 4. Details path fallback
+    match = re.search(r"/details/([\w.]+)", cleaned)
     if match:
         return match.group(1)
+
+    # 5. Extract first embedded package name pattern
+    pkg_match = re.search(r"\b([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)\b", cleaned)
+    if pkg_match:
+        return pkg_match.group(1)
+
     raise ValueError(
         "Enter a Play Store app details URL with an id parameter, such as "
         "https://play.google.com/store/apps/details?id=com.instagram.android, "

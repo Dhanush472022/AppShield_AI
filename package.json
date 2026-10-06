@@ -4,8 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "concurrently -k -n \"backend,frontend\" -c \"cyan.bold,magenta.bold\" \"node scripts/dev-backend.js\" \"npm --prefix frontend run dev\"",
+    "dev:turbo": "concurrently -k -n \"backend,frontend\" -c \"cyan.bold,magenta.bold\" \"node scripts/dev-backend.js\" \"npm --prefix frontend run dev:turbo\"",
     "dev:backend": "node scripts/dev-backend.js",
     "dev:frontend": "npm --prefix frontend run dev",
+    "setup": "node scripts/setup.js",
+    "clean:ports": "node scripts/clean-ports.js",
     "start": "npm run dev"
   },
   "devDependencies": {

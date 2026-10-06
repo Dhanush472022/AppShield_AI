@@ -8,11 +8,8 @@ import tempfile
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
 
 from app.db.mongo import scans_collection
-from app.utils.report_generator import generate_scan_pdf, generate_batch_pdf
 from app.routers.scan import get_scan_by_id
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -23,6 +20,8 @@ def download_pdf_report(scan_id: str):
     scan = get_scan_by_id(scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found.")
+
+    from app.utils.report_generator import generate_scan_pdf
 
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     tmp.close()
@@ -59,6 +58,7 @@ def download_batch_pdf_report(req: BatchReportRequest):
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
     tmp.close()
 
+    from app.utils.report_generator import generate_batch_pdf
     generate_batch_pdf(scans_data, output_path=tmp.name, title=req.title)
 
     return FileResponse(tmp.name, media_type="application/pdf", filename="AppShield_Batch_Scan_Report.pdf")

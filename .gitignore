@@ -1,20 +1,47 @@
+# Dependencies
 node_modules/
+backend/venv/
+
+# Next.js Build Outputs
 .next/
+tsconfig.tsbuildinfo
+
+# Python Cache & Info
 __pycache__/
 *.pyc
-*.log
-.vscode/
-.env
-.env.local
-backend/.env
-backend/venv/
 backend/catboost_info/
-.smoke-chrome-profile/
-tsconfig.tsbuildinfo
+
+# Environment Variables & Private Credentials
+.env
+.env.*
+*.env
+*.env.*
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.local.example
+
+# Local Database Runtime Persistence
+datasets/local_*.json
+backend/app/db/local_*.json
+
+# Logs & Dev Output
+*.log
+**/*.log
+backend-dev.*.log
+frontend-dev.*.log
+
+# IDE & OS Files
+.vscode/
 .DS_Store
 Thumbs.db
+.smoke-chrome-profile/
+
+# Temporary Scans & APKs
 backend/app/tmp_apks/*
 !backend/app/tmp_apks/.gitkeep
+
+# ML Models & Datasets
 backend/app/ml/trained_models/*.joblib
 backend/app/ml/trained_models/*.json
 backend/app/ml/trained_models/*.txt
@@ -27,6 +54,8 @@ datasets/*/processed/*
 !datasets/*/processed/.gitkeep
 !datasets/icons/raw/*.png
 !datasets/combined/processed/training_data.csv
+
+# Scratch Folders
 scratch/
 backend/scratch/
 backend/frontend/

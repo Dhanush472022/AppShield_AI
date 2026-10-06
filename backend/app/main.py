@@ -49,23 +49,23 @@ app.mount("/static/avatars", StaticFiles(directory=str(AVATARS_DIR)), name="avat
 
 @app.on_event("startup")
 def on_startup():
-    if ping_mongo():
-        logger.info("Connected to MongoDB successfully.")
-        init_db()
-    else:
-        logger.warning(
-            "MongoDB is not currently reachable on configured MONGO_URL. "
-            "Running with in-memory / local fallback."
-        )
-
-    def _warmup():
+    def _async_startup():
+        if ping_mongo(force=True):
+            logger.info("Connected to MongoDB successfully.")
+            init_db()
+        else:
+            logger.warning(
+                "MongoDB is not currently reachable on configured MONGO_URL. "
+                "Running with zero-config embedded local database."
+            )
+            init_db()
         try:
             from app.ml.model_registry import warmup_best_model
             warmup_best_model()
         except Exception:
             pass
 
-    threading.Thread(target=_warmup, daemon=True, name="model_warmup").start()
+    threading.Thread(target=_async_startup, daemon=True, name="startup_worker").start()
 
 
 @app.get("/api/health")
@@ -75,7 +75,12 @@ def health():
         "status": "ok" if mongo_ok else "degraded",
         "app": settings.APP_NAME,
         "env": settings.ENV,
+        "version": app.version,
         "mongodb": "connected" if mongo_ok else "offline",
         "mongodb_online": mongo_ok,
+        "mongo_db": settings.MONGO_DB,
+        "copilot_model": settings.GEMINI_MODEL,
+        "max_apk_size_mb": round(settings.MAX_APK_SIZE_BYTES / (1024 * 1024)),
+        "heuristics_engine": f"AppShield Forensic v{app.version}",
     }
 

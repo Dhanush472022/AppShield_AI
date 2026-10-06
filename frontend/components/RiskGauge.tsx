@@ -37,7 +37,7 @@ export default function RiskGauge({ score, size = 160 }: { score: number; size?:
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-3xl font-bold font-mono tracking-tight text-slate-900">{Math.round(score)}</span>
+        <span className="text-3xl font-bold font-mono tracking-tight text-slate-900">{Number(score).toFixed(1)}</span>
         <span className="text-[11px] font-mono text-slate-400">/ 100</span>
       </div>
     </div>

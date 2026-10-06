@@ -16,7 +16,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import clsx from "clsx";
-import { api } from "@/lib/api";
+import { api, getEmailInitials } from "@/lib/api";
+import ModelAccuracyCard from "@/components/ModelAccuracyCard";
 
 export interface NavItem {
   href: string;
@@ -124,11 +125,7 @@ export default function Sidebar() {
   }, [mounted, profile]);
 
   const initials = useMemo(() => {
-    const raw = adminName || adminEmail || "US";
-    const clean = raw.split("@")[0];
-    const parts = clean.split(/[@._ -]/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return clean.slice(0, 2).toUpperCase();
+    return getEmailInitials(adminEmail, adminName);
   }, [adminName, adminEmail]);
 
   useEffect(() => {
@@ -151,19 +148,29 @@ export default function Sidebar() {
         .then((res) => {
           if (active && res && Array.isArray(res.scans)) {
             setScansCount(res.scans.length);
+          } else if (active) {
+            setScansCount(0);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (active) setScansCount(0);
+        });
     };
 
     checkStatus();
     const interval = setInterval(checkStatus, 10000);
 
+    const handleUserChanged = () => {
+      checkStatus();
+    };
+    window.addEventListener("appshield_user_changed", handleUserChanged);
+
     return () => {
       active = false;
       clearInterval(interval);
+      window.removeEventListener("appshield_user_changed", handleUserChanged);
     };
-  }, [pathname]);
+  }, [pathname, profile?.email]);
 
   const isCurrentActive = (href: string) => {
     if (href === "/dashboard") {
@@ -282,6 +289,9 @@ export default function Sidebar() {
           </div>
         )}
 
+        {/* ML Model Accuracy Container (Individual + Ensemble) */}
+        <ModelAccuracyCard collapsed={collapsed} />
+
         {/* MongoDB Status */}
         {!collapsed ? (
           <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200/60 text-[11px] font-mono">
@@ -323,28 +333,12 @@ export default function Sidebar() {
           title={adminEmail ? `${adminName} (${adminEmail})` : adminName}
         >
           <div className="relative shrink-0">
-            {adminAvatar && !avatarError ? (
-              <img
-                src={adminAvatar}
-                alt={adminName}
-                referrerPolicy="no-referrer"
-                className="w-8 h-8 rounded-lg object-cover border border-slate-200 shadow-2xs"
-                onError={(e) => {
-                  if (adminEmail?.toLowerCase().includes("dhanush") && !e.currentTarget.src.includes("/avatars/dhanushbs47.png")) {
-                    e.currentTarget.src = "/avatars/dhanushbs47.png";
-                    return;
-                  }
-                  setAvatarError(true);
-                }}
-              />
-            ) : (
-              <div
-                className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0 shadow-2xs"
-                suppressHydrationWarning
-              >
-                {initials}
-              </div>
-            )}
+            <div
+              className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0 shadow-2xs"
+              suppressHydrationWarning
+            >
+              {initials}
+            </div>
             <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-emerald-500 border-2 border-white rounded-full" />
           </div>
 

@@ -156,7 +156,7 @@ class PDFReportGenerator:
         if not self.prediction or self.prediction.lower() == "none":
             if self.risk_score >= 70:
                 self.prediction = "Fraudulent"
-            elif self.risk_score >= 35:
+            elif self.risk_score >= 30:
                 self.prediction = "Suspicious"
             else:
                 self.prediction = "Safe"
@@ -170,7 +170,7 @@ class PDFReportGenerator:
             self.risk_pill_txt = ReportColors.DANGER_DARK
             self.is_high_risk = True
             self.is_moderate_risk = False
-        elif self.risk_score >= 35:
+        elif self.risk_score >= 30:
             self.risk_label = "Moderate Risk"
             self.risk_color = ReportColors.WARNING_DARK
             self.risk_bar_color = ReportColors.WARNING_AMBER
@@ -374,8 +374,8 @@ class PDFReportGenerator:
         
         # Center score
         self.c.setFillColor(ReportColors.TEXT_MAIN)
-        self.c.setFont("Helvetica-Bold", 17)
-        score_str = str(int(round(score)))
+        self.c.setFont("Helvetica-Bold", 16)
+        score_str = f"{float(score):.1f}"
         tw = self.c.stringWidth(score_str, "Helvetica-Bold", 17)
         self.c.drawString(cx - tw / 2.0, cy - 2, score_str)
         
@@ -1464,7 +1464,7 @@ class PDFReportGenerator:
         self.c.drawString(self.margin_x + 44, seal_y + 20, "Official Security Analysis Report — Cryptographically Verified")
         self.c.setFont("Helvetica", 6.5)
         self.c.setFillColor(ReportColors.TEXT_MUTED)
-        self.c.drawString(self.margin_x + 44, seal_y + 9, "Certified by AppShield AI Autonomous Threat Engine v2.4. Tamper-evident digital audit signature.")
+        self.c.drawString(self.margin_x + 44, seal_y + 9, "Certified by AppShield AI Autonomous Threat Engine. Tamper-evident digital audit signature.")
 
         # Footer
         footer_y = 16
@@ -1563,8 +1563,8 @@ def generate_batch_pdf(scans: List[Dict[str, Any]], output_path: Optional[str] =
     
     total_apps = len(scans)
     crit_count = sum(1 for s in scans if float(s.get("overall_risk_score", 0)) >= 70)
-    susp_count = sum(1 for s in scans if 35 <= float(s.get("overall_risk_score", 0)) < 70)
-    safe_count = sum(1 for s in scans if float(s.get("overall_risk_score", 0)) < 35)
+    susp_count = sum(1 for s in scans if 30 <= float(s.get("overall_risk_score", 0)) < 70)
+    safe_count = sum(1 for s in scans if float(s.get("overall_risk_score", 0)) < 30)
     avg_score = (sum(float(s.get("overall_risk_score", 0)) for s in scans) / total_apps) if total_apps else 0.0
     
     metrics = [
@@ -1641,7 +1641,7 @@ def generate_batch_pdf(scans: List[Dict[str, Any]], output_path: Optional[str] =
         if r_score >= 70:
             bar_col = ReportColors.DANGER_RED
             p_text, p_bg, p_txt = "Critical", ReportColors.DANGER_LIGHT, ReportColors.DANGER_DARK
-        elif r_score >= 35:
+        elif r_score >= 30:
             bar_col = ReportColors.WARNING_AMBER
             p_text, p_bg, p_txt = "Suspicious", ReportColors.WARNING_LIGHT, ReportColors.WARNING_DARK
         else:
@@ -1652,7 +1652,7 @@ def generate_batch_pdf(scans: List[Dict[str, Any]], output_path: Optional[str] =
         c.roundRect(margin_x + 330, ry + 3, max(2, (r_score / 100.0) * 50), 4, 2, fill=1, stroke=0)
         c.setFont("Helvetica-Bold", 7)
         c.setFillColor(ReportColors.TEXT_MAIN)
-        c.drawString(margin_x + 384, ry + 2, f"{int(round(r_score))}")
+        c.drawString(margin_x + 384, ry + 2, f"{r_score:.1f}")
         
         # Verdict pill
         c.saveState()

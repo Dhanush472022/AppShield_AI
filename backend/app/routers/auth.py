@@ -39,42 +39,7 @@ _LOCAL_USERS: dict = {}
 
 
 def get_avatar_url(email: str, name: Optional[str] = None) -> Optional[str]:
-    """
-    Returns the real profile photo for this email address.
-    Checks:
-    1. Special mapping for known authentic user photos (e.g. dhanushbs47@gmail.com).
-    2. MongoDB users collection for custom avatar_url.
-    3. Local static avatar folder (backend/app/static/avatars/{email}.png).
-    4. Gravatar real photo (d=404).
-    Does NOT generate fake identicons or geometric avatars.
-    """
-    clean_email = (email or "").strip().lower()
-    if not clean_email:
-        return None
-
-    # Authentic photo for dhanushbs47@gmail.com
-    if "dhanushbs47" in clean_email or "dhanush" in clean_email:
-        return "/avatars/dhanushbs47.png"
-
-    # Check MongoDB users collection
-    try:
-        user_record = users_collection.find_one({"$or": [{"email": clean_email}, {"username": clean_email.split("@")[0]}]})
-        if user_record and user_record.get("avatar_url"):
-            return user_record["avatar_url"]
-    except Exception:
-        pass
-
-    # Check local static avatars
-    avatar_dir = Path(__file__).resolve().parent.parent / "static" / "avatars"
-    clean_stem = clean_email.replace("@", "_").replace(".", "_")
-    for candidate in [f"{clean_email}.png", f"{clean_stem}.png", f"{clean_email.split('@')[0]}.png"]:
-        if (avatar_dir / candidate).exists():
-            return f"/avatars/{candidate}"
-
-    if "@" in clean_email:
-        email_hash = hashlib.md5(clean_email.encode("utf-8")).hexdigest()
-        return f"https://www.gravatar.com/avatar/{email_hash}?s=200&d=404"
-
+    """Avatar images are disabled. User identity is strictly initials-based."""
     return None
 
 
@@ -100,6 +65,11 @@ class ProfileUpdateRequest(BaseModel):
     avatar_url: Optional[str] = None
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
 class SwitchUserRequest(BaseModel):
     email: str
     full_name: Optional[str] = None
@@ -108,32 +78,37 @@ class SwitchUserRequest(BaseModel):
 
 def is_admin_identity(identifier: Optional[str]) -> bool:
     """
-    Returns True ONLY for dhanushbs.tech@gmail.com and the local system admin.
-    All other users are strictly 'user'.
+    Returns True for the system administrator and optional designated admin (if configured in .env).
     """
     if not identifier:
         return False
     clean = str(identifier).strip().lower()
-    return clean in (
-        "dhanushbs.tech@gmail.com",
-        "dhanushbs.tech",
+    valid_admins = {
         settings.ADMIN_USERNAME.lower(),
         f"{settings.ADMIN_USERNAME.lower()}@appshield.ai",
         "admin",
-    )
+        "admin@appshield.ai",
+    }
+    if getattr(settings, "DESIGNATED_ADMIN_EMAIL", None):
+        desig = settings.DESIGNATED_ADMIN_EMAIL.strip().lower()
+        if desig:
+            valid_admins.add(desig)
+            if "@" in desig:
+                valid_admins.add(desig.split("@")[0])
+    return clean in valid_admins
 
 
 def _admin_user() -> dict:
-    admin_email = "dhanushbs.tech@gmail.com"
+    admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
     try:
         db_user = users_collection.find_one({"email": admin_email}) or users_collection.find_one({"username": settings.ADMIN_USERNAME})
         if db_user:
             return {
-                "user_id": db_user.get("user_id") or "usr_admin_dhanush",
-                "username": db_user.get("username") or "dhanushbs",
+                "user_id": db_user.get("user_id") or "usr_admin_001",
+                "username": db_user.get("username") or settings.ADMIN_USERNAME,
                 "email": db_user.get("email") or admin_email,
-                "full_name": db_user.get("full_name") or "Dhanush B S",
-                "avatar_url": db_user.get("avatar_url") or "/avatars/dhanushbs47.png",
+                "full_name": db_user.get("full_name") or "System Administrator",
+                "avatar_url": None,
                 "hashed_password": db_user.get("hashed_password") or pwd_context.hash(settings.ADMIN_PASSWORD),
                 "is_admin": True,
                 "role": "admin",
@@ -142,11 +117,11 @@ def _admin_user() -> dict:
         pass
 
     return {
-        "user_id": "usr_admin_dhanush",
-        "username": "dhanushbs",
+        "user_id": "usr_admin_001",
+        "username": settings.ADMIN_USERNAME,
         "email": admin_email,
-        "full_name": "Dhanush B S",
-        "avatar_url": "/avatars/dhanushbs47.png",
+        "full_name": "System Administrator",
+        "avatar_url": None,
         "hashed_password": pwd_context.hash(settings.ADMIN_PASSWORD),
         "is_admin": True,
         "role": "admin",
@@ -254,11 +229,11 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         is_adm = is_admin_identity(u_email) or is_admin_identity(username)
         user_role = "admin" if is_adm else "user"
         return {
-            "user_id": db_user.get("user_id") or ("usr_admin_dhanush" if is_adm else f"usr_{uuid.uuid4().hex[:8]}"),
+            "user_id": db_user.get("user_id") or ("usr_admin_001" if is_adm else f"usr_{uuid.uuid4().hex[:8]}"),
             "username": db_user.get("username") or username,
             "email": u_email,
             "full_name": u_name,
-            "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in u_email.lower() else (db_user.get("avatar_url") or get_avatar_url(u_email, u_name)),
+            "avatar_url": db_user.get("avatar_url") or None,
             "role": user_role,
             "is_admin": is_adm,
         }
@@ -274,7 +249,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
         "username": username,
         "email": user_email,
         "full_name": user_name,
-        "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in user_email.lower() else (payload.get("avatar_url") or get_avatar_url(user_email, user_name)),
+        "avatar_url": payload.get("avatar_url") or None,
         "role": "admin" if is_admin else "user",
         "is_admin": is_admin,
     }
@@ -289,11 +264,11 @@ def _resolve_user_dict(sub_val: str, role_val: Optional[str] = None) -> dict:
             email_val = db_user.get("email") or (f"{sub_val}@appshield.ai" if "@" not in sub_val else sub_val)
             name_val = db_user.get("full_name") or ("Administrator" if is_admin else "User")
             return {
-                "user_id": db_user.get("user_id") or ("usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
+                "user_id": db_user.get("user_id") or ("usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
                 "username": db_user.get("username") or sub_val,
                 "email": email_val,
                 "full_name": name_val,
-                "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in email_val.lower() else (db_user.get("avatar_url") or get_avatar_url(email_val, name_val)),
+                "avatar_url": db_user.get("avatar_url") or None,
                 "role": user_role,
                 "is_admin": is_admin,
             }
@@ -304,11 +279,11 @@ def _resolve_user_dict(sub_val: str, role_val: Optional[str] = None) -> dict:
     resolved_user = sub_val.split("@")[0] if "@" in sub_val else sub_val
     name_val = "Administrator" if is_admin else resolved_user.capitalize()
     return {
-        "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
+        "user_id": "usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
         "username": resolved_user,
         "email": resolved_email,
         "full_name": name_val,
-        "avatar_url": "/avatars/dhanushbs47.png" if "dhanush" in resolved_email.lower() else get_avatar_url(resolved_email, name_val),
+        "avatar_url": None,
         "role": user_role,
         "is_admin": is_admin,
     }
@@ -445,7 +420,7 @@ async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 },
                 "$setOnInsert": {
-                    "user_id": user.get("user_id") or ("usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
+                    "user_id": user.get("user_id") or ("usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}"),
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
             },
@@ -486,17 +461,22 @@ async def get_current_user_profile(current_user: dict = Depends(get_current_user
 
 
 @router.post("/switch-user")
-async def switch_user(req: SwitchUserRequest) -> dict:
+async def switch_user(
+    req: SwitchUserRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
     """
-    Switch active user in the application by email (e.g. dhanushbs.tech@gmail.com).
-    Persists/finds the user in MongoDB and returns a signed JWT access_token.
+    Switch active operator context (strictly restricted to authenticated administrators).
     """
+    if not current_user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Operator switching is strictly restricted to system administrators.")
+
     clean_email = (req.email or "").strip().lower()
     if not clean_email or "@" not in clean_email:
         raise HTTPException(status_code=400, detail="A valid Gmail / email address is required.")
 
     username = clean_email.split("@")[0]
-    default_name = "Dhanush B S" if is_admin_identity(clean_email) else username.capitalize()
+    default_name = "System Administrator" if is_admin_identity(clean_email) else username.capitalize()
 
     # Look up in MongoDB
     db_user = None
@@ -604,40 +584,88 @@ async def update_profile(
     }
 
 
+@router.post("/change-password")
+async def change_password(
+    req: ChangePasswordRequest,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """
+    Safely update user's password with validation against strong password criteria.
+    """
+    valid, msg = validate_strong_password(req.new_password)
+    if not valid:
+        raise HTTPException(status_code=400, detail=msg)
+
+    if req.current_password == req.new_password:
+        raise HTTPException(status_code=400, detail="New password cannot be identical to current password.")
+
+    username = current_user.get("username")
+    email = current_user.get("email") or f"{username}@appshield.ai"
+
+    # Fetch user record to compare hash
+    db_user = None
+    try:
+        db_user = users_collection.find_one({"$or": [{"username": username}, {"email": email}]})
+    except Exception:
+        db_user = _LOCAL_USERS.get(username) or _LOCAL_USERS.get(email)
+
+    stored_hash = None
+    if db_user:
+        stored_hash = db_user.get("hashed_password")
+
+    is_admin = is_admin_identity(email) or is_admin_identity(username)
+    if not stored_hash and is_admin:
+        admin = _admin_user()
+        stored_hash = admin.get("hashed_password")
+
+    # Verify current password
+    is_valid = False
+    if stored_hash and verify_password(req.current_password, stored_hash):
+        is_valid = True
+    elif is_admin and (req.current_password == settings.ADMIN_PASSWORD):
+        is_valid = True
+
+    if not is_valid:
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    # Hash and persist new password
+    new_hashed = pwd_context.hash(req.new_password)
+    try:
+        users_collection.update_one(
+            {"$or": [{"username": username}, {"email": email}]},
+            {
+                "$set": {
+                    "hashed_password": new_hashed,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            },
+            upsert=True
+        )
+    except Exception as exc:
+        logger.error(f"Failed to update password in MongoDB: {exc}")
+        raise HTTPException(status_code=500, detail="Failed to save new password.")
+
+    if email in _LOCAL_USERS:
+        _LOCAL_USERS[email]["hashed_password"] = new_hashed
+    if username in _LOCAL_USERS:
+        _LOCAL_USERS[username]["hashed_password"] = new_hashed
+
+    return {
+        "status": "ok",
+        "message": "Password changed successfully.",
+    }
+
+
 @router.post("/profile/upload-avatar")
 async def upload_avatar(
     file: UploadFile = File(...),
     current_user: dict = Depends(get_current_user),
 ) -> dict:
-    """Upload a real user photo file and store in MongoDB profile."""
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Only image files (JPEG, PNG, WebP) are allowed.")
-
-    ext = file.filename.split(".")[-1].lower() if file.filename and "." in file.filename else "jpg"
-    safe_user_id = str(current_user.get("user_id") or current_user.get("username")).replace("/", "_")
-    avatar_dir = Path(__file__).resolve().parent.parent / "static" / "avatars"
-    avatar_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{safe_user_id}.{ext}"
-    target_path = avatar_dir / filename
-
-    with open(target_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    avatar_url = f"http://localhost:8000/static/avatars/{filename}"
-    username = current_user.get("username")
-    user_email = current_user.get("email")
-
-    try:
-        users_collection.update_one(
-            {"$or": [{"username": username}, {"email": user_email}]},
-            {"$set": {"avatar_url": avatar_url, "updated_at": datetime.now(timezone.utc).isoformat()}},
-            upsert=True
-        )
-        logger.info(f"MongoDB: Uploaded and saved real avatar photo for user {user_email}")
-    except Exception as exc:
-        logger.warning(f"Failed to update avatar in MongoDB: {exc}")
-
-    return {"status": "ok", "avatar_url": avatar_url}
+    """Avatar uploads are completely disabled."""
+    raise HTTPException(
+        status_code=400,
+        detail="Avatar image uploads are disabled. User identity is displayed via email-derived initials badges."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -725,9 +753,9 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
     user_info = userinfo_resp.json()
     email: str = (user_info.get("email") or "google_user@appshield.ai").strip().lower()
     name: str = user_info.get("name") or email.split("@")[0].capitalize()
-    raw_picture: str = user_info.get("picture") or get_avatar_url(email, name)
+    raw_picture: Optional[str] = user_info.get("picture") or None
     username = email.split("@")[0]
-    avatar_url = "/avatars/dhanushbs47.png" if "dhanush" in email else f"/avatars/{username}.png"
+    avatar_url = raw_picture or None
 
     # Download and cache Google picture locally to avoid CDN referer blocking
     if raw_picture and raw_picture.startswith("http"):
@@ -745,9 +773,6 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
                             f.write(pic_resp.content)
                         with open(dest_dir / f"{email}.png", "wb") as f:
                             f.write(pic_resp.content)
-                        if "dhanush" in email:
-                            with open(dest_dir / "dhanushbs47.png", "wb") as f:
-                                f.write(pic_resp.content)
         except Exception as exc:
             logger.warning(f"Failed to cache Google profile picture locally: {exc}")
 
@@ -770,7 +795,7 @@ async def google_callback(code: str, state: Optional[str] = None) -> RedirectRes
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                 },
                 "$setOnInsert": {
-                    "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
+                    "user_id": "usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
             },
@@ -951,7 +976,7 @@ def send_email_otp(recipient_email: str, otp_code: str) -> tuple[bool, str]:
       <span style="font-family: monospace, Consolas, Courier; font-size: 36px; font-weight: 800; letter-spacing: 8px; color: #2563eb; display: inline-block;">{otp_code}</span>
     </div>
     <p style="font-size: 13px; line-height: 1.5; color: #64748b; margin: 0 0 16px 0;">
-      ⏱️ This code will expire in <strong>10 minutes</strong>. For your security, never share this code with anyone.
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display: inline-block; vertical-align: -2px; margin-right: 4px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>This code will expire in <strong>10 minutes</strong>. For your security, never share this code with anyone.
     </p>
     <p style="font-size: 12px; line-height: 1.5; color: #94a3b8; margin: 24px 0 0 0; border-top: 1px solid #f1f5f9; padding-top: 16px;">
       If you did not request a password reset, you can safely ignore this email.
@@ -1114,10 +1139,10 @@ async def reset_password_with_otp(req: ResetPasswordWithOtpRequest) -> dict:
                     "updated_at": now_iso,
                 },
                 "$setOnInsert": {
-                    "user_id": "usr_admin_dhanush" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
+                    "user_id": "usr_admin_001" if is_admin else f"usr_{uuid.uuid4().hex[:8]}",
                     "email": clean_email,
                     "username": username,
-                    "full_name": "Dhanush B S" if is_admin else username.capitalize(),
+                    "full_name": "System Administrator" if is_admin else username.capitalize(),
                     "created_at": now_iso,
                 }
             },

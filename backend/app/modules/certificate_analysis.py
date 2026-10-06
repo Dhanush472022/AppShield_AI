@@ -1,45 +1,157 @@
 """
 Module 5: Certificate Analysis
 Extracts and validates the APK's signing certificate (SHA256 fingerprint,
-issuer, validity window) against a trusted-certificate registry.
+issuer, validity window) against our trusted and malicious certificate registries.
 """
-from typing import Dict, Set
+from typing import Dict, Set, Optional, Tuple
+from pathlib import Path
+import csv
+import logging
+from app.config import settings
 
-# In production this is a DB table populated from known-good publisher certs
-# (e.g. scraped once from verified Play Store listings). Seed with examples.
-TRUSTED_FINGERPRINTS: Dict[str, str] = {
-    # "aa:bb:cc:...": "WhatsApp LLC"
+logger = logging.getLogger(__name__)
+
+# Fallback in case datasets/certificates/processed/ is missing
+DEFAULT_TRUSTED_FINGERPRINTS: Dict[str, str] = {
+    "38a0f7d505fe180ec64d2e343ec813ec82f58ffb454472b8ac1819ec2b668a65": "WhatsApp LLC",
+    "71bb610115e44926618583caea0a2569fa126838a1a1f0a1ea3ec6a2a0ebc850": "Supercell Oy",
+    "24ec676cbb9f6470aa1025a507ab3a7b693246ebc60ec56333ea6472ccb725c4": "Meta Platforms Inc.",
+    "24bb24c05e47e0aefa68a58a766179d9b613a600f55cfabda274e83344605177": "Google LLC",
+    "25f5d6542d207f520eef54f4fa216193e8e8b3635edddb7194f1169729215e22": "Spotify AB",
+    "6c8f9462215c2cf081827a5d3f2ec8da1e4113e1765c81f08cb6702e5b7c7b80": "Netflix Inc.",
+    "bb933e14e321e1402157f59e33d0e4752dae61c02e072083fa20015a611378d0": "Telegram FZ-LLC",
+    "40c6114eb3897b7678e0ad19a86a60bc4b84b8d7950c45582f3484f228cb6151": "PayPal Inc.",
 }
-
 
 DEBUG_OR_MOD_SIGNERS = [
     "android debug", "cn=android debug", "testkey", "cn=testkey",
-    "apktool", "mt manager", "np manager", "dex2jar"
+    "apktool", "mt manager", "np manager", "dex2jar", "bin.mt.plus",
+    "chelpus", "vphonegaga"
 ]
 
+_TRUSTED_CACHE: Optional[Dict[str, str]] = None
+_PACKAGE_REGISTRY_CACHE: Optional[Dict[str, str]] = None
+_MALICIOUS_CACHE: Optional[Dict[str, dict]] = None
 
-def analyze_certificate(cert_info: Dict) -> Dict:
+
+def _load_registries():
+    global _TRUSTED_CACHE, _PACKAGE_REGISTRY_CACHE, _MALICIOUS_CACHE
+    if _TRUSTED_CACHE is not None:
+        return
+
+    _TRUSTED_CACHE = dict(DEFAULT_TRUSTED_FINGERPRINTS)
+    _PACKAGE_REGISTRY_CACHE = {
+        "com.whatsapp": "38a0f7d505fe180ec64d2e343ec813ec82f58ffb454472b8ac1819ec2b668a65",
+        "com.supercell.clashofclans": "71bb610115e44926618583caea0a2569fa126838a1a1f0a1ea3ec6a2a0ebc850",
+    }
+    _MALICIOUS_CACHE = {}
+
+    trusted_csv = settings.DATASET_ROOT / "certificates" / "processed" / "trusted_fingerprints.csv"
+    if trusted_csv.exists():
+        try:
+            with open(trusted_csv, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    fp = (row.get("sha256_fingerprint") or "").strip().lower()
+                    pub = (row.get("publisher") or row.get("app_name") or "Verified Publisher").strip()
+                    pkg = (row.get("package_name") or "").strip().lower()
+                    if fp:
+                        _TRUSTED_CACHE[fp] = pub
+                    if pkg and fp:
+                        _PACKAGE_REGISTRY_CACHE[pkg] = fp
+        except Exception as e:
+            logger.warning(f"Failed to read trusted_fingerprints.csv: {e}")
+
+    malicious_csv = settings.DATASET_ROOT / "certificates" / "processed" / "malicious_mod_fingerprints.csv"
+    if malicious_csv.exists():
+        try:
+            with open(malicious_csv, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    fp = (row.get("sha256_fingerprint") or "").strip().lower()
+                    signer = (row.get("signer_name") or "").strip().lower()
+                    cat = row.get("threat_category", "MALICIOUS")
+                    desc = row.get("description", "Known malicious or mod signature")
+                    if fp:
+                        _MALICIOUS_CACHE[fp] = {"category": cat, "description": desc, "signer": signer}
+                    if signer:
+                        _MALICIOUS_CACHE[signer] = {"category": cat, "description": desc, "signer": signer}
+        except Exception as e:
+            logger.warning(f"Failed to read malicious_mod_fingerprints.csv: {e}")
+
+
+def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> Dict:
     """
     cert_info expected shape:
     {
         "sha256_fingerprint": str, "issuer": str, "self_signed": bool,
-        "validity_years": float, "signature_algorithm": str
+        "validity_years": float, "signature_algorithm": str,
+        "is_play_store": bool
     }
     """
-    fingerprint = cert_info.get("sha256_fingerprint", "")
+    _load_registries()
+
+    if not cert_info:
+        return {
+            "module": "certificate_analysis",
+            "score": 0.35,
+            "is_debug_cert": False,
+            "reasons": ["No cryptographic certificate available — publisher provenance cannot be verified."],
+        }
+
+    if cert_info.get("is_play_store"):
+        return {
+            "module": "certificate_analysis",
+            "score": 0.05,
+            "is_debug_cert": False,
+            "reasons": ["Distributed via Google Play Store — verified and protected by Google Play App Signing."],
+        }
+
+    fingerprint = str(cert_info.get("sha256_fingerprint", "")).strip().lower()
     issuer = str(cert_info.get("issuer", "")).lower()
     risk = 0.0
     reasons = []
 
-    is_trusted = fingerprint in TRUSTED_FINGERPRINTS
-    if is_trusted:
+    # 1. Package Name Impersonation / Cloned App Verification
+    clean_pkg = str(package_name or "").strip().lower()
+    if clean_pkg and clean_pkg in (_PACKAGE_REGISTRY_CACHE or {}):
+        expected_fp = _PACKAGE_REGISTRY_CACHE[clean_pkg]
+        if fingerprint and fingerprint != expected_fp:
+            # High risk: App declares e.g. com.whatsapp but has an unauthorized signature
+            return {
+                "module": "certificate_analysis",
+                "score": 0.98,
+                "is_debug_cert": True,
+                "reasons": [
+                    f"CRITICAL: Cryptographic Impersonation! The application claims package identity '{clean_pkg}', "
+                    "but its signing certificate DOES NOT match the authentic registered publisher. "
+                    "This is a confirmed repackaged clone or phishing build."
+                ],
+            }
+
+    # 2. Check known malicious / modding fingerprints
+    if fingerprint in (_MALICIOUS_CACHE or {}):
+        mal_info = _MALICIOUS_CACHE[fingerprint]
+        return {
+            "module": "certificate_analysis",
+            "score": 0.95,
+            "is_debug_cert": True,
+            "reasons": [
+                f"Flagged by Malicious Certificate Registry ({mal_info['category']}): {mal_info['description']}."
+            ],
+        }
+
+    # 3. Check known trusted fingerprints
+    if fingerprint in (_TRUSTED_CACHE or {}):
+        publisher_name = _TRUSTED_CACHE[fingerprint]
         return {
             "module": "certificate_analysis",
             "score": 0.02,
-            "reasons": [f"Signed with a known trusted certificate ({TRUSTED_FINGERPRINTS[fingerprint]})."],
+            "is_debug_cert": False,
+            "reasons": [f"Signed with a verified cryptographic certificate ({publisher_name})."],
         }
 
-    # Detect Android Debug / Testkey / Mod APK signing certificates
+    # 4. Detect Android Debug / Testkey / Mod APK signing certificates by issuer DN
     is_debug_cert = any(sig in issuer for sig in DEBUG_OR_MOD_SIGNERS)
     if is_debug_cert:
         risk += 0.85
@@ -48,26 +160,29 @@ def analyze_certificate(cert_info: Dict) -> Dict:
             "This is a definitive indicator of an unofficial, repackaged, or modded APK."
         )
 
-    if cert_info.get("self_signed", True) and not is_debug_cert:
+    # 5. Check self-signed status
+    if cert_info.get("self_signed") is True and not is_debug_cert:
         risk += 0.40
         reasons.append("App is signed with an untrusted, self-signed publisher certificate.")
 
-    if cert_info.get("validity_years", 25) < 5:
-        risk += 0.20
-        reasons.append("Certificate validity period is unusually short.")
+    # 6. Check validity period
+    validity_years = cert_info.get("validity_years", 25)
+    if validity_years < 3:
+        risk += 0.25
+        reasons.append(f"Certificate validity period is suspiciously short ({validity_years:.1f} years).")
+    elif validity_years > 75:
+        risk += 0.15
+        reasons.append(f"Certificate validity period is artificially inflated ({validity_years:.1f} years), typical of automated modders.")
 
+    # 7. Check weak or legacy signature algorithms
     weak_algos = {"MD5withRSA", "SHA1withRSA"}
     if cert_info.get("signature_algorithm") in weak_algos:
         risk += 0.25
         reasons.append(f"Uses a weak/deprecated signature algorithm ({cert_info.get('signature_algorithm')}).")
 
-    if not cert_info:
-        risk = 0.45
-        reasons.append("No cryptographic certificate available — publisher provenance cannot be verified.")
-
-    risk = min(1.0, max(risk, 0.40 if not reasons else risk))
+    risk = min(1.0, max(risk, 0.35 if not reasons else risk))
     if not reasons:
-        reasons.append("Certificate does not match any known trusted publisher — treated as unverified.")
+        reasons.append("Certificate does not match any known trusted publisher — treated as unverified third-party.")
 
     return {
         "module": "certificate_analysis",

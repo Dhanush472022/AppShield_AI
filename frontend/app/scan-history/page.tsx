@@ -205,13 +205,14 @@ export default function ScanHistoryPage() {
     return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
   }, []);
 
-  const currentUsername = profile?.username || api.adminUsername() || "admin";
+  const currentUsername = profile?.username || api.adminUsername() || "";
+  const currentUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();
   const currentUserRole =
     profile?.role === "super_admin" || profile?.role === "admin"
       ? "Administrator"
       : (api.adminRole() || "User");
   const currentAvatar = profile?.avatarUrl || api.adminAvatar();
-  const isAdmin = currentUserRole === "Administrator" || currentUsername === "admin";
+  const isAdmin = currentUserRole === "Administrator" || currentUserEmail.startsWith("admin@") || currentUserEmail === "admin";
   const [viewScope, setViewScope] = useState<"my" | "all">("my");
   const [myScansCount, setMyScansCount] = useState<number>(0);
   const [totalOrgScansCount, setTotalOrgScansCount] = useState<number>(0);
@@ -302,11 +303,17 @@ export default function ScanHistoryPage() {
     const cachedScans: ScanResult[] = [];
     if (typeof window !== "undefined") {
       try {
-        const lastScanRaw = sessionStorage.getItem("appshield_last_scan");
+        const userSpecificLast = currentUserEmail ? sessionStorage.getItem(`appshield_last_scan_${currentUserEmail}`) : null;
+        const fallbackLast = sessionStorage.getItem("appshield_last_scan");
+        const lastScanRaw = userSpecificLast || fallbackLast;
         if (lastScanRaw) {
           const parsed = JSON.parse(lastScanRaw);
-          if (parsed?.scan_id && (!parsed.user_email || parsed.user_email === currentUsername)) {
-            cachedScans.push(parsed);
+          if (parsed?.scan_id) {
+            const scanOwner = (parsed.user_email || parsed.scanned_by || "").toLowerCase();
+            const matchesUser = !currentUserEmail || !scanOwner || scanOwner === currentUserEmail || (isAdmin && viewScope === "all");
+            if (matchesUser) {
+              cachedScans.push(parsed);
+            }
           }
         }
       } catch {}
@@ -341,8 +348,14 @@ export default function ScanHistoryPage() {
       api.scanHistory(100, false).then((myR) => {
         setMyScansCount(myR?.scans?.length ?? 0);
       }).catch(() => {});
+    } else {
+      api.scanHistory(100, false).then((myR) => {
+        const count = myR?.scans?.length ?? 0;
+        setMyScansCount(count);
+        setTotalOrgScansCount(count);
+      }).catch(() => {});
     }
-  }, [viewScope, currentUsername, isAdmin]);
+  }, [viewScope, currentUsername, currentUserEmail, isAdmin]);
 
   // Close context menu on outside click
   useEffect(() => {
@@ -692,18 +705,6 @@ export default function ScanHistoryPage() {
                   <option value="past_7d">Past 7 Days</option>
                   <option value="past_30d">Past 30 Days</option>
                 </select>
-
-                {selectedIds.size > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowBatchConfirm(true)}
-                    className="h-8 px-3 rounded-lg flex items-center gap-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer shadow-xs animate-in fade-in"
-                    title="Delete selected applications"
-                  >
-                    <Trash2 size={13} />
-                    <span>Delete Selected ({selectedIds.size})</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -839,7 +840,7 @@ export default function ScanHistoryPage() {
                           </td>
 
                           <td className="py-3 px-3 font-mono font-bold">
-                            <span className={riskMeta.scoreColor}>{s.overall_risk_score}</span>
+                            <span className={riskMeta.scoreColor}>{Number(s.overall_risk_score ?? 0).toFixed(1)}</span>
                             <span className="text-slate-400 font-normal">/100</span>
                           </td>
 
