@@ -158,7 +158,7 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
 
   // Normal expanded sidebar
   return (
-    <div className="rounded-xl border border-slate-200/90 bg-gradient-to-b from-slate-50/90 via-white to-slate-50/60 p-2.5 shadow-2xs space-y-2 select-none transition-all">
+    <div className="rounded-xl border border-slate-200/90 bg-gradient-to-b from-slate-50/90 via-white to-slate-50/60 p-2.5 shadow-2xs space-y-2 transition-all">
       {/* ── Card Header ── */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">

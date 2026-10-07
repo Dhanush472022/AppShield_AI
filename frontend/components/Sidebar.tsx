@@ -187,7 +187,7 @@ export default function Sidebar() {
   return (
     <aside
       className={clsx(
-        "shrink-0 h-screen sticky top-0 flex flex-col justify-between border-r border-slate-200/80 bg-white text-slate-800 transition-all duration-200 z-30 select-none",
+        "shrink-0 h-screen sticky top-0 flex flex-col justify-between border-r border-slate-200/80 bg-white text-slate-800 transition-all duration-200 z-30",
         collapsed ? "w-16" : "w-60"
       )}
     >

@@ -1546,12 +1546,12 @@ function DashboardContent() {
   };
 
   return (
-    <div className="flex h-screen w-screen bg-[#f8fafc] text-slate-900 font-sans select-none overflow-hidden antialiased">
+    <div className="flex h-screen w-screen bg-[#f8fafc] text-slate-900 font-sans overflow-hidden antialiased">
       <Sidebar />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Topbar */}
-        <header className="h-14 bg-white border-b border-slate-200/80 flex items-center justify-between px-6 select-none shrink-0 z-30">
+        <header className="h-14 bg-white border-b border-slate-200/80 flex items-center justify-between px-6 shrink-0 z-30">
           {/* Section Breadcrumb */}
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-slate-500">Workspace</span>
@@ -1768,7 +1768,7 @@ function DashboardContent() {
           <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#f8fafc]">
             {/* Scanned Targets Tabs Strip */}
             {openTabIds.length > 0 && (
-              <div className="h-9 bg-slate-100/70 border-b border-slate-200/80 flex items-center px-3 gap-1 overflow-x-auto scrollbar-none select-none">
+              <div className="h-9 bg-slate-100/70 border-b border-slate-200/80 flex items-center px-3 gap-1 overflow-x-auto scrollbar-none">
                 {openTabIds.map((tabId) => {
                   const tabScan = scans[tabId];
                   if (!tabScan) return null;
