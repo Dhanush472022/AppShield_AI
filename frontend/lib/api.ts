@@ -409,42 +409,47 @@ export const api = {
     return res;
   },
 
-  scanPlayUrl: (url: string, modelName?: string) => {
+  scanPlayUrl: (url: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("url", url);
     if (modelName) form.append("model_name", modelName);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
     return request("/api/scan/play-url", { method: "POST", body: form });
   },
 
-  scanPackageName: (packageName: string, modelName?: string) => {
+  scanPackageName: (packageName: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("package_name", packageName);
     if (modelName) form.append("model_name", modelName);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
     return request("/api/scan/package-name", { method: "POST", body: form });
   },
 
-  scanApkUrl: (url: string, modelName?: string, trackerId?: string) => {
+  scanApkUrl: (url: string, modelName?: string, trackerId?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("url", url);
     if (modelName) form.append("model_name", modelName);
     if (trackerId) form.append("tracker_id", trackerId);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
     return request("/api/scan/apk-url", { method: "POST", body: form }, 600000);
   },
 
   getApkDownloadProgress: (trackerId: string) =>
     request(`/api/scan/apk-download-progress/${encodeURIComponent(trackerId)}`, {}, 15000),
 
-  scanApkUpload: (file: File, modelName?: string) => {
+  scanApkUpload: (file: File, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("file", file);
     if (modelName) form.append("model_name", modelName);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
     return request("/api/scan/apk-upload", { method: "POST", body: form }, 600000);
   },
 
-  scanByHash: (sha256: string, modelName?: string) => {
+  scanByHash: (sha256: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("sha256", sha256);
     if (modelName) form.append("model_name", modelName);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
     return request("/api/scan/hash", { method: "POST", body: form });
   },
 

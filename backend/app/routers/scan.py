@@ -532,9 +532,22 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
 router = APIRouter(prefix="/api/scan", tags=["scan"])
 
 
+ALL_FORENSIC_MODULES = [
+    "permission_analysis",
+    "apk_static_analysis",
+    "review_analysis",
+    "developer_reputation",
+    "certificate_analysis",
+    "icon_similarity",
+    "screenshot_analysis",
+    "metadata_analysis",
+]
+
+
 def run_pipeline(
     collected: dict,
     model_name: Optional[str] = None,
+    enabled_modules: Optional[str] = None,
     current_user: Optional[dict] = None,
 ) -> dict:
     """
@@ -548,34 +561,106 @@ def run_pipeline(
     model_name = str(model_name).strip() if (isinstance(model_name, str) and model_name.strip() and model_name.lower() not in ("none", "null", "auto", "all")) else None
     start_time = time.time()
 
+    # Parse enabled modules scope
+    if isinstance(enabled_modules, str) and enabled_modules.strip() and enabled_modules.lower() not in ("all", "default", "none", "null"):
+        parsed_keys = [k.strip().lower() for k in enabled_modules.split(",") if k.strip().lower() in ALL_FORENSIC_MODULES]
+        active_keys = set(parsed_keys) if parsed_keys else set(ALL_FORENSIC_MODULES)
+    elif isinstance(enabled_modules, (list, set, tuple)):
+        parsed_keys = [k.strip().lower() for k in enabled_modules if k.strip().lower() in ALL_FORENSIC_MODULES]
+        active_keys = set(parsed_keys) if parsed_keys else set(ALL_FORENSIC_MODULES)
+    else:
+        active_keys = set(ALL_FORENSIC_MODULES)
+
+    is_custom_scope = len(active_keys) < len(ALL_FORENSIC_MODULES)
+
     # Timing for each module
     module_timings = {}
 
     t0 = time.time()
-    permission_output = analyze_permissions(
-        collected.get("permissions", []), collected.get("category", "Unknown")
-    )
-    module_timings["permission_analysis"] = round(time.time() - t0, 3)
+    if "permission_analysis" in active_keys:
+        permission_output = analyze_permissions(
+            collected.get("permissions", []), collected.get("category", "Unknown")
+        )
+        module_timings["permission_analysis"] = round(time.time() - t0, 3)
+    else:
+        permission_output = {
+            "module": "permission_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["permission_analysis"] = 0.0
 
     t0 = time.time()
-    review_output = analyze_reviews(collected.get("reviews", []))
-    module_timings["review_analysis"] = round(time.time() - t0, 3)
+    if "review_analysis" in active_keys:
+        review_output = analyze_reviews(collected.get("reviews", []))
+        module_timings["review_analysis"] = round(time.time() - t0, 3)
+    else:
+        review_output = {
+            "module": "review_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["review_analysis"] = 0.0
 
     t0 = time.time()
-    apk_static_output = analyze_apk_static(collected.get("manifest_data", {}))
-    module_timings["apk_static_analysis"] = round(time.time() - t0, 3)
+    if "apk_static_analysis" in active_keys:
+        apk_static_output = analyze_apk_static(collected.get("manifest_data", {}))
+        module_timings["apk_static_analysis"] = round(time.time() - t0, 3)
+    else:
+        apk_static_output = {
+            "module": "apk_static_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["apk_static_analysis"] = 0.0
 
     t0 = time.time()
-    developer_output = analyze_developer(collected.get("developer_info", {}))
-    module_timings["developer_reputation"] = round(time.time() - t0, 3)
+    if "developer_reputation" in active_keys:
+        developer_output = analyze_developer(collected.get("developer_info", {}))
+        module_timings["developer_reputation"] = round(time.time() - t0, 3)
+    else:
+        developer_output = {
+            "module": "developer_reputation",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["developer_reputation"] = 0.0
 
     t0 = time.time()
-    certificate_output = analyze_certificate(collected.get("cert_info", {}), collected.get("package_name"))
-    module_timings["certificate_analysis"] = round(time.time() - t0, 3)
+    if "certificate_analysis" in active_keys:
+        certificate_output = analyze_certificate(collected.get("cert_info", {}), collected.get("package_name"))
+        module_timings["certificate_analysis"] = round(time.time() - t0, 3)
+    else:
+        certificate_output = {
+            "module": "certificate_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["certificate_analysis"] = 0.0
 
     t0 = time.time()
-    metadata_output = analyze_metadata(collected.get("metadata", {}))
-    module_timings["metadata_analysis"] = round(time.time() - t0, 3)
+    if "metadata_analysis" in active_keys:
+        metadata_output = analyze_metadata(collected.get("metadata", {}))
+        module_timings["metadata_analysis"] = round(time.time() - t0, 3)
+    else:
+        metadata_output = {
+            "module": "metadata_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+        module_timings["metadata_analysis"] = 0.0
 
     module_outputs = {
         "permission_analysis": permission_output,
@@ -586,27 +671,58 @@ def run_pipeline(
         "metadata_analysis": metadata_output,
     }
 
-    if collected.get("icon_bytes"):
-        t0 = time.time()
-        try:
-            module_outputs["icon_similarity"] = analyze_icon(
-                collected["icon_bytes"], collected.get("package_name")
-            )
-        except Exception:
+    if "icon_similarity" in active_keys:
+        if collected.get("icon_bytes"):
+            t0 = time.time()
+            try:
+                module_outputs["icon_similarity"] = analyze_icon(
+                    collected["icon_bytes"], collected.get("package_name")
+                )
+            except Exception:
+                module_outputs["icon_similarity"] = {
+                    "module": "icon_similarity",
+                    "score": 0.25,
+                    "best_match": None,
+                    "similarity": 0.0,
+                    "reasons": ["Icon image format could not be decoded as bitmap."],
+                }
+            module_timings["icon_similarity"] = round(time.time() - t0, 3)
+        else:
             module_outputs["icon_similarity"] = {
                 "module": "icon_similarity",
-                "score": 0.25,
-                "best_match": None,
-                "similarity": 0.0,
-                "reasons": ["Icon image format could not be decoded as bitmap."],
+                "score": 0.0,
+                "reasons": ["No icon bitmap provided."],
             }
-        module_timings["icon_similarity"] = round(time.time() - t0, 3)
-    if collected.get("screenshot_bytes_list"):
-        t0 = time.time()
-        module_outputs["screenshot_analysis"] = analyze_screenshots(
-            collected["screenshot_bytes_list"]
-        )
-        module_timings["screenshot_analysis"] = round(time.time() - t0, 3)
+    else:
+        module_outputs["icon_similarity"] = {
+            "module": "icon_similarity",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
+
+    if "screenshot_analysis" in active_keys:
+        if collected.get("screenshot_bytes_list"):
+            t0 = time.time()
+            module_outputs["screenshot_analysis"] = analyze_screenshots(
+                collected["screenshot_bytes_list"]
+            )
+            module_timings["screenshot_analysis"] = round(time.time() - t0, 3)
+        else:
+            module_outputs["screenshot_analysis"] = {
+                "module": "screenshot_analysis",
+                "score": 0.0,
+                "reasons": ["No screenshots provided."],
+            }
+    else:
+        module_outputs["screenshot_analysis"] = {
+            "module": "screenshot_analysis",
+            "score": 0.0,
+            "status": "skipped",
+            "enabled": False,
+            "reasons": ["Module omitted from scan scope by user preference."],
+        }
 
     t0 = time.time()
     feature_vector = build_feature_vector(module_outputs)
@@ -618,6 +734,29 @@ def run_pipeline(
     except (FileNotFoundError, RuntimeError) as e:
         raise HTTPException(status_code=503, detail=str(e) + " — train models via /api/models/train first.")
     module_timings["prediction"] = round(time.time() - t0, 3)
+
+    if is_custom_scope:
+        if len(active_keys) == 1:
+            single_key = list(active_keys)[0]
+            s_out = module_outputs.get(single_key, {})
+            s_score = float(s_out.get("score", 0.0))
+            custom_risk = round(s_score * 100, 1) if s_score <= 1.0 else round(s_score, 1)
+        else:
+            active_scores = [
+                float(out.get("score", 0.0)) * 100 if float(out.get("score", 0.0)) <= 1.0 else float(out.get("score", 0.0))
+                for k, out in module_outputs.items()
+                if k in active_keys and out.get("status") != "skipped"
+            ]
+            custom_risk = round(sum(active_scores) / max(len(active_scores), 1), 1)
+
+        prediction["overall_risk_score"] = custom_risk
+        prediction["trust_score"] = round(100.0 - custom_risk, 1)
+        prediction["prediction"] = "Safe" if custom_risk < 30 else ("Suspicious" if custom_risk < 70 else "Fraudulent")
+        prediction["is_custom_scope"] = True
+        prediction["enabled_modules"] = list(active_keys)
+    else:
+        prediction["is_custom_scope"] = False
+        prediction["enabled_modules"] = list(ALL_FORENSIC_MODULES)
 
     t0 = time.time()
     try:
@@ -675,7 +814,7 @@ def run_pipeline(
         critical_perms_list + dangerous_perms_list + [p for p in raw_perms_list if p in DANGEROUS_PERMISSIONS or p in CRITICAL_OFFSTORE_PERMISSIONS]
     ))
 
-    is_critical_override = is_unofficial_app and len(combined_dangerous) > 0
+    is_critical_override = ("permission_analysis" in active_keys) and is_unofficial_app and len(combined_dangerous) > 0
     override_reason = None
 
     if is_critical_override:
@@ -872,6 +1011,7 @@ def run_pipeline(
 def scan_play_url(
     url: str = Form(...),
     model_name: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     try:
@@ -897,13 +1037,14 @@ def scan_play_url(
         "manifest_data": {},
         "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
     }
-    return run_pipeline(collected, model_name, current_user)
+    return run_pipeline(collected, model_name, enabled_modules, current_user)
 
 
 @router.post("/apk-upload")
 async def scan_apk_upload(
     file: UploadFile = File(...),
     model_name: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     purge_old_temp_apks()
@@ -954,7 +1095,7 @@ async def scan_apk_upload(
             "apk_sha256": apk_sha256,
             "sandbox_cleanup": "Temporary APK binary deleted immediately post-analysis (Zero-Persistence Policy)",
         }
-        return run_pipeline(collected, model_name, current_user)
+        return run_pipeline(collected, model_name, enabled_modules, current_user)
     finally:
         # Guarantee cleanup of uploaded APK binary
         cleanup(apk_path)
@@ -982,6 +1123,7 @@ async def scan_apk_url(
     url: str = Form(...),
     model_name: Optional[str] = Form(None),
     tracker_id: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     purge_old_temp_apks()
@@ -1080,7 +1222,7 @@ async def scan_apk_url(
                 "download_url": clean_url,
                 "sandbox_cleanup": "Temporary APK binary deleted immediately post-analysis (Zero-Persistence Policy)",
             }
-            return run_pipeline(collected, model_name, current_user)
+            return run_pipeline(collected, model_name, enabled_modules, current_user)
 
         res = await asyncio.to_thread(_process_analysis)
         if tracker_id:
@@ -1100,6 +1242,7 @@ async def scan_apk_url(
 def scan_package_name(
     package_name: str = Form(...),
     model_name: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     play_url = f"https://play.google.com/store/apps/details?id={package_name}"
@@ -1137,7 +1280,7 @@ def scan_package_name(
                 "manifest_data": {"mod_signatures": ["bin.mt.plus"]},
                 "cert_info": {"issuer": "Android Debug / testkey", "self_signed": True},
             }
-            return run_pipeline(collected, model_name, current_user)
+            return run_pipeline(collected, model_name, enabled_modules, current_user)
         raise HTTPException(status_code=400, detail=f"Could not find package '{package_name}' on Google Play Store: {exc}") from exc
     metadata = scraped.get("metadata", {})
     collected = {
@@ -1156,7 +1299,7 @@ def scan_package_name(
         "manifest_data": {},
         "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
     }
-    return run_pipeline(collected, model_name, current_user)
+    return run_pipeline(collected, model_name, enabled_modules, current_user)
 
 
 @router.post("/hash")
