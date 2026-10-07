@@ -9,7 +9,7 @@ import {
 import { Link as LinkIcon } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api } from "@/lib/api";
+import { api, getStoredScans, persistScansList, removeStoredScan } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import clsx from "clsx";
 
@@ -222,7 +222,10 @@ export default function ScanHistoryPage() {
   const [myScansCount, setMyScansCountState] = useState<number>(lastMyScansCount);
   const [totalOrgScansCount, setTotalOrgScansCountState] = useState<number>(lastTotalOrgScansCount);
 
-  const [scans, setScansState] = useState<ScanResult[]>(lastScansHistoryData);
+  const [scans, setScansState] = useState<ScanResult[]>(() => {
+    if (lastScansHistoryData.length > 0) return lastScansHistoryData;
+    return getStoredScans();
+  });
   const [searchTerm, setSearchTerm] = useState("");
   const [riskFilter, setRiskFilter] = useState("all");
   const [methodFilter, setMethodFilter] = useState("all");
@@ -268,6 +271,7 @@ export default function ScanHistoryPage() {
   const executeDeleteSingle = async (scanId: string, appName: string) => {
     setIsDeleting(true);
     try {
+      removeStoredScan(scanId);
       await api.deleteScan(scanId);
       setScans((prev) => prev.filter((s) => s.scan_id !== scanId));
       setSelectedIds((prev) => {
@@ -275,15 +279,6 @@ export default function ScanHistoryPage() {
         next.delete(scanId);
         return next;
       });
-      if (typeof window !== "undefined") {
-        try {
-          const lastRaw = sessionStorage.getItem("appshield_last_scan");
-          if (lastRaw && JSON.parse(lastRaw)?.scan_id === scanId) {
-            sessionStorage.removeItem("appshield_last_scan");
-          }
-          sessionStorage.removeItem(`appshield_scan_${scanId}`);
-        } catch {}
-      }
       setItemToDelete(null);
       setDeleteNotice(`Successfully deleted scan record for "${appName}".`);
     } catch (err: any) {
@@ -298,17 +293,9 @@ export default function ScanHistoryPage() {
     setIsDeleting(true);
     const ids = Array.from(selectedIds);
     try {
+      ids.forEach((id) => removeStoredScan(id));
       await api.deleteScansBatch(ids);
       setScans((prev) => prev.filter((s) => !selectedIds.has(s.scan_id)));
-      if (typeof window !== "undefined") {
-        try {
-          const lastRaw = sessionStorage.getItem("appshield_last_scan");
-          if (lastRaw && selectedIds.has(JSON.parse(lastRaw)?.scan_id)) {
-            sessionStorage.removeItem("appshield_last_scan");
-          }
-          ids.forEach((sid) => sessionStorage.removeItem(`appshield_scan_${sid}`));
-        } catch {}
-      }
       const count = selectedIds.size;
       setSelectedIds(new Set());
       setShowBatchConfirm(false);
@@ -320,77 +307,51 @@ export default function ScanHistoryPage() {
     }
   };
 
-  // Load scans from session cache and backend
+  // Load scans from persistent client cache and backend
   useEffect(() => {
-    const cachedScans: ScanResult[] = [];
-    if (typeof window !== "undefined") {
+    const loadScans = async () => {
       try {
-        const userSpecificLast = currentUserEmail ? sessionStorage.getItem(`appshield_last_scan_${currentUserEmail}`) : null;
-        const fallbackLast = sessionStorage.getItem("appshield_last_scan");
-        const lastScanRaw = userSpecificLast || fallbackLast;
-        if (lastScanRaw) {
-          const parsed = JSON.parse(lastScanRaw);
-          if (parsed?.scan_id) {
-            const scanOwner = (parsed.user_email || parsed.scanned_by || "").toLowerCase();
-            const matchesUser = !currentUserEmail || !scanOwner || scanOwner === currentUserEmail || (isAdmin && viewScope === "all");
-            if (matchesUser) {
-              cachedScans.push(parsed);
-            }
+        const r = await api.scanHistory(100, true);
+        const fetchedScans: ScanResult[] = r?.scans ?? [];
+        const totalCount = fetchedScans.length;
+        setTotalOrgScansCount(totalCount);
+
+        const myScans = fetchedScans.filter((s) => {
+          const scanOwner = (s.user_email || s.scanned_by || "").toLowerCase();
+          return !currentUserEmail || scanOwner === currentUserEmail || scanOwner === "guest@appshield.ai" || !scanOwner;
+        });
+        setMyScansCount(myScans.length);
+
+        const targetList = viewScope === "all" ? fetchedScans : (myScans.length > 0 ? myScans : fetchedScans);
+        const stored = getStoredScans();
+        const combined = [...targetList];
+        const seen = new Set(combined.map((s) => s.scan_id));
+
+        for (const s of stored) {
+          if (!seen.has(s.scan_id)) {
+            seen.add(s.scan_id);
+            combined.push(s);
           }
         }
-      } catch {}
-    }
 
-    if (isAdmin) {
-      api
-        .scanHistory(100, true)
-        .then((r) => {
-          const fetchedScans: ScanResult[] = r?.scans ?? [];
-          const totalCount = fetchedScans.length;
-          setTotalOrgScansCount(totalCount);
-
-          const myScans = fetchedScans.filter((s) => {
-            const scanOwner = (s.user_email || s.scanned_by || "").toLowerCase();
-            return !currentUserEmail || scanOwner === currentUserEmail;
-          });
-          setMyScansCount(myScans.length);
-
-          const targetList = viewScope === "all" ? fetchedScans : myScans;
-          const combined = [...cachedScans];
-          const seen = new Set(combined.map((s) => s.scan_id));
-          for (const s of targetList) {
-            if (!seen.has(s.scan_id)) {
-              seen.add(s.scan_id);
-              combined.push(s);
-            }
-          }
+        if (combined.length > 0) {
           setScans(combined);
-        })
-        .catch(() => {
-          if (cachedScans.length > 0) setScans(cachedScans);
-        });
-    } else {
-      api
-        .scanHistory(100, false)
-        .then((r) => {
-          const myScans: ScanResult[] = r?.scans ?? [];
-          setMyScansCount(myScans.length);
-          setTotalOrgScansCount(myScans.length);
+          persistScansList(combined);
+        }
+      } catch {
+        const fallback = getStoredScans();
+        if (fallback.length > 0) {
+          setScans(fallback);
+        }
+      }
+    };
 
-          const combined = [...cachedScans];
-          const seen = new Set(combined.map((s) => s.scan_id));
-          for (const s of myScans) {
-            if (!seen.has(s.scan_id)) {
-              seen.add(s.scan_id);
-              combined.push(s);
-            }
-          }
-          setScans(combined);
-        })
-        .catch(() => {
-          if (cachedScans.length > 0) setScans(cachedScans);
-        });
-    }
+    loadScans();
+    const handleUpdated = () => {
+      loadScans();
+    };
+    window.addEventListener("appshield_scans_updated", handleUpdated);
+    return () => window.removeEventListener("appshield_scans_updated", handleUpdated);
   }, [viewScope, currentUsername, currentUserEmail, isAdmin]);
 
   // Close context menu on outside click

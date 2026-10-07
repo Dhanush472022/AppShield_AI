@@ -164,7 +164,6 @@ export default function LoginPage() {
       window.localStorage.setItem("appshield_admin_token", token);
       if (typeof window !== "undefined") {
         window.sessionStorage.removeItem("appshield_logged_out");
-        window.sessionStorage.removeItem("appshield_last_scan");
       }
       window.history.replaceState({}, "", window.location.pathname);
       router.replace(next);

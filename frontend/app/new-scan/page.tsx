@@ -11,7 +11,7 @@ import {
 import clsx from "clsx";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api } from "@/lib/api";
+import { api, persistScanResult } from "@/lib/api";
 import { NEW_SCAN } from "@/lib/messages";
 
 const ML_MODELS = [
@@ -300,17 +300,7 @@ export default function NewScanPage() {
           result.user_email = currentUserEmail;
           result.scanned_by = currentUserEmail;
         }
-        if (typeof window !== "undefined") {
-          try {
-            sessionStorage.setItem("appshield_last_scan", JSON.stringify(result));
-            if (currentUserEmail) {
-              sessionStorage.setItem(`appshield_last_scan_${currentUserEmail}`, JSON.stringify(result));
-            }
-            if (result.scan_id) {
-              sessionStorage.setItem(`appshield_scan_${result.scan_id}`, JSON.stringify(result));
-            }
-          } catch {}
-        }
+        persistScanResult(result);
       }
 
       if (result?.scan_id) {

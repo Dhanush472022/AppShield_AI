@@ -31,7 +31,7 @@ import {
   ShieldAlert,
   Activity,
 } from "lucide-react";
-import { api, getEmailInitials } from "@/lib/api";
+import { api, getEmailInitials, getStoredScans, persistScanResult, persistScansList } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import Sidebar from "@/components/Sidebar";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
@@ -644,11 +644,28 @@ function DashboardContent() {
   const scanIdParam = searchParams.get("scan_id");
   const pkgParam = searchParams.get("pkg");
 
-  // Dynamic Scan State
-  const [scans, setScansState] = useState<Record<string, ScanResult>>(lastDashboardScans);
-  const [openTabIds, setOpenTabIdsState] = useState<string[]>(lastDashboardOpenTabIds);
-  const [activeScanId, setActiveScanIdState] = useState<string | null>(lastDashboardActiveScanId);
-  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(() => Object.keys(lastDashboardScans).length === 0);
+  // Dynamic Scan State initialized from memory cache or persistent local storage
+  const [scans, setScansState] = useState<Record<string, ScanResult>>(() => {
+    if (Object.keys(lastDashboardScans).length > 0) return lastDashboardScans;
+    const initialMap: Record<string, ScanResult> = {};
+    const stored = getStoredScans();
+    for (const s of stored) {
+      if (s.scan_id) initialMap[s.scan_id] = s;
+    }
+    return initialMap;
+  });
+  const [openTabIds, setOpenTabIdsState] = useState<string[]>(() => {
+    if (lastDashboardOpenTabIds.length > 0) return lastDashboardOpenTabIds;
+    return getStoredScans().map((s) => s.scan_id);
+  });
+  const [activeScanId, setActiveScanIdState] = useState<string | null>(() => {
+    if (lastDashboardActiveScanId) return lastDashboardActiveScanId;
+    const stored = getStoredScans();
+    return stored.length > 0 ? stored[0].scan_id : null;
+  });
+  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(() => {
+    return Object.keys(lastDashboardScans).length === 0 && getStoredScans().length === 0;
+  });
 
   const setScans = (val: Record<string, ScanResult> | ((prev: Record<string, ScanResult>) => Record<string, ScanResult>)) => {
     setScansState((prev) => {
@@ -832,79 +849,63 @@ function DashboardContent() {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chatMessages, isCopilotTyping, copilotDownloadProgress?.percent, copilotDownloadProgress?.status]);
 
-  // Load Scan Data from backend or session cache
+  // Load Scan Data from persistent client storage and backend
   useEffect(() => {
     const initScans = async () => {
-      if (Object.keys(lastDashboardScans).length === 0) {
-        setIsLoadingInitial(true);
-      }
-      const loaded: Record<string, ScanResult> = {};
-      const tabOrder: string[] = [];
-      const currentUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();
-      const isAdmin = profile?.role === "admin" || profile?.role === "super_admin" || api.adminRole() === "Administrator";
+      const loaded: Record<string, ScanResult> = { ...lastDashboardScans };
+      const tabOrder: string[] = [...lastDashboardOpenTabIds];
 
+      // 1. Load from persistent local storage
+      const stored = getStoredScans();
+      for (const s of stored) {
+        if (s.scan_id && !loaded[s.scan_id]) {
+          loaded[s.scan_id] = s;
+          if (!tabOrder.includes(s.scan_id)) {
+            tabOrder.push(s.scan_id);
+          }
+        }
+      }
+
+      // 2. Fetch all scans from backend
       try {
-        const historyRes = await api.scanHistory(50);
+        const historyRes = await api.scanHistory(50, true);
         if (historyRes && Array.isArray(historyRes.scans)) {
           for (const s of historyRes.scans) {
             if (s.scan_id) {
               loaded[s.scan_id] = s;
-              tabOrder.push(s.scan_id);
-            }
-          }
-        }
-      } catch {
-        // Continue with fallback scan loading
-      }
-
-      if (typeof window !== "undefined") {
-        try {
-          const userSpecificLast = currentUserEmail ? sessionStorage.getItem(`appshield_last_scan_${currentUserEmail}`) : null;
-          const fallbackLast = sessionStorage.getItem("appshield_last_scan");
-          const lastRaw = userSpecificLast || fallbackLast;
-          if (lastRaw) {
-            const parsed = JSON.parse(lastRaw);
-            if (parsed && parsed.scan_id) {
-              const scanOwner = (parsed.user_email || parsed.scanned_by || "").toLowerCase();
-              const isMatch = !currentUserEmail || !scanOwner || scanOwner === currentUserEmail || (isAdmin && scanOwner.includes("admin"));
-              if (isMatch) {
-                loaded[parsed.scan_id] = parsed;
-                if (!tabOrder.includes(parsed.scan_id)) {
-                  tabOrder.unshift(parsed.scan_id);
-                }
-              } else {
-                sessionStorage.removeItem("appshield_last_scan");
+              if (!tabOrder.includes(s.scan_id)) {
+                tabOrder.push(s.scan_id);
               }
             }
           }
-        } catch {}
-      }
+        }
+      } catch {}
 
-      if (scanIdParam && !loaded[scanIdParam]) {
-        try {
-          const fetchTarget = await api.getScan(scanIdParam);
-          if (fetchTarget && fetchTarget.scan_id) {
-            const scanOwner = (fetchTarget.user_email || fetchTarget.scanned_by || "").toLowerCase();
-            const isMatch = !currentUserEmail || !scanOwner || scanOwner === currentUserEmail || isAdmin;
-            if (isMatch) {
+      // 3. If explicit scan_id in URL, ensure it is loaded and placed first
+      if (scanIdParam) {
+        if (!loaded[scanIdParam]) {
+          try {
+            const fetchTarget = await api.getScan(scanIdParam);
+            if (fetchTarget && fetchTarget.scan_id) {
               loaded[fetchTarget.scan_id] = fetchTarget;
               if (!tabOrder.includes(fetchTarget.scan_id)) {
                 tabOrder.unshift(fetchTarget.scan_id);
               }
             }
-          }
-        } catch {}
+          } catch {}
+        }
       }
 
-      setScans(loaded);
-      setOpenTabIds(tabOrder);
+      if (Object.keys(loaded).length > 0) {
+        setScans(loaded);
+        setOpenTabIds(tabOrder);
+        persistScansList(Object.values(loaded));
 
-      if (scanIdParam && loaded[scanIdParam]) {
-        setActiveScanId(scanIdParam);
-      } else if (tabOrder.length > 0) {
-        setActiveScanId(tabOrder[0]);
-      } else {
-        setActiveScanId(null);
+        if (scanIdParam && loaded[scanIdParam]) {
+          setActiveScanId(scanIdParam);
+        } else if (!lastDashboardActiveScanId && tabOrder.length > 0) {
+          setActiveScanId(tabOrder[0]);
+        }
       }
 
       setIsLoadingInitial(false);
@@ -912,11 +913,15 @@ function DashboardContent() {
 
     initScans();
 
-    const handleUserChanged = () => {
+    const handleScansUpdated = () => {
       initScans();
     };
-    window.addEventListener("appshield_user_changed", handleUserChanged);
-    return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
+    window.addEventListener("appshield_scans_updated", handleScansUpdated);
+    window.addEventListener("appshield_user_changed", handleScansUpdated);
+    return () => {
+      window.removeEventListener("appshield_scans_updated", handleScansUpdated);
+      window.removeEventListener("appshield_user_changed", handleScansUpdated);
+    };
   }, [scanIdParam, pkgParam, profile?.email]);
 
   // Context-aware Copilot updates
@@ -1196,14 +1201,7 @@ function DashboardContent() {
         setActiveScanId(resultScan.scan_id);
         setNewScanInput("");
         setSelectedUploadFile(null);
-
-        try {
-          sessionStorage.setItem("appshield_last_scan", JSON.stringify(resultScan));
-          if (activeUserEmail) {
-            sessionStorage.setItem(`appshield_last_scan_${activeUserEmail}`, JSON.stringify(resultScan));
-          }
-          sessionStorage.setItem(`appshield_scan_${resultScan.scan_id}`, JSON.stringify(resultScan));
-        } catch {}
+        persistScanResult(resultScan);
       }
     } catch (err: any) {
       alert(`Scan failed: ${err.message || "Threat engine connection error."}`);
@@ -1470,15 +1468,7 @@ function DashboardContent() {
         setOpenTabIds((prev) => (prev.includes(newResult.scan_id) ? prev : [newResult.scan_id, ...prev]));
         previousScanIdRef.current = newResult.scan_id;
         setActiveScanId(newResult.scan_id);
-
-        const activeUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();
-        try {
-          sessionStorage.setItem("appshield_last_scan", JSON.stringify(newResult));
-          if (activeUserEmail) {
-            sessionStorage.setItem(`appshield_last_scan_${activeUserEmail}`, JSON.stringify(newResult));
-          }
-          sessionStorage.setItem(`appshield_scan_${newResult.scan_id}`, JSON.stringify(newResult));
-        } catch {}
+        persistScanResult(newResult);
       }
 
       setChatMessages((prev) => [
