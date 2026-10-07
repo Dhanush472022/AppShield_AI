@@ -1005,22 +1005,27 @@ function DashboardContent() {
       appFpr = 0.008 + (scoreVal / 30) * 0.014;
       pointColor = "#10b981"; // emerald-500
       glowColor = "#34d399";
-      zoneLabel = "Clean / Verified";
+      zoneLabel = "Clean";
     } else if (scoreVal < 70) {
       appFpr = 0.022 + ((scoreVal - 30) / 40) * 0.036;
       pointColor = "#f59e0b"; // amber-500
       glowColor = "#fbbf24";
-      zoneLabel = "Borderline / Caution";
+      zoneLabel = "Borderline";
     } else {
       appFpr = 0.058 + ((scoreVal - 70) / 30) * 0.067;
       pointColor = "#ef4444"; // rose-500
       glowColor = "#f87171";
-      zoneLabel = "High Threat / Flagged";
+      zoneLabel = "High Threat";
     }
 
     const appTpr = computeTpr(appFpr);
     const appDotX = X_MIN + appFpr * WIDTH;
     const appDotY = Y_MAX - appTpr * HEIGHT;
+
+    const badgeText = `τ=${tau.toFixed(2)} (${scoreVal.toFixed(1)}/100 · ${zoneLabel})`;
+    const badgeWidth = Math.max(130, Math.round(badgeText.length * 5.6 + 18));
+    const badgeX = appDotX + 8 + badgeWidth <= 314 ? appDotX + 8 : Math.max(4, appDotX - badgeWidth - 8);
+    const badgeY = Math.max(6, Math.min(appDotY - 9, 106));
 
     return {
       pathStroke,
@@ -1036,6 +1041,10 @@ function DashboardContent() {
         color: pointColor,
         glowColor,
         zoneLabel,
+        badgeText,
+        badgeWidth,
+        badgeX,
+        badgeY,
       },
     };
   }, [overallScore, activeScan?.model_used, activeModelMeta]);
@@ -2184,22 +2193,26 @@ function DashboardContent() {
                                         strokeWidth="1.5"
                                       />
                                       <rect
-                                        x={Math.max(6, Math.min(rocData.appPoint.x + 8, 175))}
-                                        y={Math.max(6, rocData.appPoint.y - 10)}
-                                        width="135"
-                                        height="18"
-                                        rx="3.5"
+                                        x={rocData.appPoint.badgeX}
+                                        y={rocData.appPoint.badgeY}
+                                        width={rocData.appPoint.badgeWidth}
+                                        height="19"
+                                        rx="4"
                                         fill="#0f172a"
-                                        fillOpacity="0.92"
+                                        fillOpacity="0.94"
+                                        stroke="#334155"
+                                        strokeWidth="0.75"
                                       />
                                       <text
-                                        x={Math.max(10, Math.min(rocData.appPoint.x + 12, 179))}
-                                        y={Math.max(18, rocData.appPoint.y + 2.5)}
+                                        x={rocData.appPoint.badgeX + rocData.appPoint.badgeWidth / 2}
+                                        y={rocData.appPoint.badgeY + 12.5}
+                                        textAnchor="middle"
                                         fontSize="8.5"
                                         fontWeight="600"
                                         fill="#ffffff"
+                                        className="font-mono"
                                       >
-                                        {`τ=${rocData.appPoint.tau.toFixed(2)} (${rocData.appPoint.score.toFixed(1)}/100 · ${rocData.appPoint.zoneLabel})`}
+                                        {rocData.appPoint.badgeText}
                                       </text>
                                     </g>
                                   )}
@@ -2209,24 +2222,37 @@ function DashboardContent() {
                                     <g>
                                       <line x1={rocHover.x} y1="16" x2={rocHover.x} y2="112" stroke="#94a3b8" strokeWidth="1" strokeDasharray="2 2" />
                                       <circle cx={rocHover.x} cy={rocHover.y} r="4" fill="#1d4ed8" stroke="#ffffff" strokeWidth="2" />
-                                      <rect
-                                        x={Math.min(rocHover.x + 8, 205)}
-                                        y={Math.max(rocHover.y - 24, 6)}
-                                        width="106"
-                                        height="20"
-                                        rx="3.5"
-                                        fill="#0f172a"
-                                        fillOpacity="0.95"
-                                      />
-                                      <text
-                                        x={Math.min(rocHover.x + 13, 210)}
-                                        y={Math.max(rocHover.y - 10, 20)}
-                                        fontSize="8.5"
-                                        fontWeight="600"
-                                        fill="#ffffff"
-                                      >
-                                        {`FPR: ${(rocHover.fpr * 100).toFixed(1)}% | TPR: ${(rocHover.tpr * 100).toFixed(1)}%`}
-                                      </text>
+                                      {(() => {
+                                        const hText = `FPR: ${(rocHover.fpr * 100).toFixed(1)}% | TPR: ${(rocHover.tpr * 100).toFixed(1)}%`;
+                                        const hWidth = 118;
+                                        const hX = rocHover.x + 8 + hWidth <= 314 ? rocHover.x + 8 : Math.max(6, rocHover.x - hWidth - 8);
+                                        const hY = Math.max(6, Math.min(rocHover.y - 20, 102));
+                                        return (
+                                          <>
+                                            <rect
+                                              x={hX}
+                                              y={hY}
+                                              width={hWidth}
+                                              height="19"
+                                              rx="3.5"
+                                              fill="#0f172a"
+                                              fillOpacity="0.95"
+                                              stroke="#334155"
+                                              strokeWidth="0.75"
+                                            />
+                                            <text
+                                              x={hX + hWidth / 2}
+                                              y={hY + 12.5}
+                                              textAnchor="middle"
+                                              fontSize="8.5"
+                                              fontWeight="600"
+                                              fill="#ffffff"
+                                            >
+                                              {hText}
+                                            </text>
+                                          </>
+                                        );
+                                      })()}
                                     </g>
                                   )}
                                 </svg>
@@ -2358,22 +2384,26 @@ function DashboardContent() {
                                       strokeWidth="1.5"
                                     />
                                     <rect
-                                      x={Math.max(6, Math.min(rocData.appPoint.x + 8, 175))}
-                                      y={Math.max(6, rocData.appPoint.y - 10)}
-                                      width="135"
-                                      height="18"
-                                      rx="3.5"
+                                      x={rocData.appPoint.badgeX}
+                                      y={rocData.appPoint.badgeY}
+                                      width={rocData.appPoint.badgeWidth}
+                                      height="19"
+                                      rx="4"
                                       fill="#0f172a"
-                                      fillOpacity="0.92"
+                                      fillOpacity="0.94"
+                                      stroke="#334155"
+                                      strokeWidth="0.75"
                                     />
                                     <text
-                                      x={Math.max(10, Math.min(rocData.appPoint.x + 12, 179))}
-                                      y={Math.max(18, rocData.appPoint.y + 2.5)}
+                                      x={rocData.appPoint.badgeX + rocData.appPoint.badgeWidth / 2}
+                                      y={rocData.appPoint.badgeY + 12.5}
+                                      textAnchor="middle"
                                       fontSize="8.5"
                                       fontWeight="600"
                                       fill="#ffffff"
+                                      className="font-mono"
                                     >
-                                      {`τ=${rocData.appPoint.tau.toFixed(2)} (${rocData.appPoint.score.toFixed(1)}/100 · ${rocData.appPoint.zoneLabel})`}
+                                      {rocData.appPoint.badgeText}
                                     </text>
                                   </g>
                                 )}
@@ -2383,24 +2413,37 @@ function DashboardContent() {
                                   <g>
                                     <line x1={rocHover.x} y1="16" x2={rocHover.x} y2="112" stroke="#94a3b8" strokeWidth="1" strokeDasharray="2 2" />
                                     <circle cx={rocHover.x} cy={rocHover.y} r="4" fill="#1d4ed8" stroke="#ffffff" strokeWidth="2" />
-                                    <rect
-                                      x={Math.min(rocHover.x + 8, 205)}
-                                      y={Math.max(rocHover.y - 24, 6)}
-                                      width="106"
-                                      height="20"
-                                      rx="3.5"
-                                      fill="#0f172a"
-                                      fillOpacity="0.95"
-                                    />
-                                    <text
-                                      x={Math.min(rocHover.x + 13, 210)}
-                                      y={Math.max(rocHover.y - 10, 20)}
-                                      fontSize="8.5"
-                                      fontWeight="600"
-                                      fill="#ffffff"
-                                    >
-                                      {`FPR: ${(rocHover.fpr * 100).toFixed(1)}% | TPR: ${(rocHover.tpr * 100).toFixed(1)}%`}
-                                    </text>
+                                    {(() => {
+                                      const hText = `FPR: ${(rocHover.fpr * 100).toFixed(1)}% | TPR: ${(rocHover.tpr * 100).toFixed(1)}%`;
+                                      const hWidth = 118;
+                                      const hX = rocHover.x + 8 + hWidth <= 314 ? rocHover.x + 8 : Math.max(6, rocHover.x - hWidth - 8);
+                                      const hY = Math.max(6, Math.min(rocHover.y - 20, 102));
+                                      return (
+                                        <>
+                                          <rect
+                                            x={hX}
+                                            y={hY}
+                                            width={hWidth}
+                                            height="19"
+                                            rx="3.5"
+                                            fill="#0f172a"
+                                            fillOpacity="0.95"
+                                            stroke="#334155"
+                                            strokeWidth="0.75"
+                                          />
+                                          <text
+                                            x={hX + hWidth / 2}
+                                            y={hY + 12.5}
+                                            textAnchor="middle"
+                                            fontSize="8.5"
+                                            fontWeight="600"
+                                            fill="#ffffff"
+                                          >
+                                            {hText}
+                                          </text>
+                                        </>
+                                      );
+                                    })()}
                                   </g>
                                 )}
                               </svg>
@@ -2441,24 +2484,13 @@ function DashboardContent() {
                           <span className="w-1.5 h-1.5 rounded-full bg-blue-600 inline-block shrink-0" />
                           <span className="truncate">Classifier: <strong>{activeModelMeta.shortName}</strong></span>
                         </span>
-                        {!hasScreenshots && (
-                          <span className="inline-flex items-center gap-1.5 text-slate-600">
-                            <span>Icon test:</span>
-                            <span className={`font-semibold inline-flex items-center gap-1 ${processedModules.find(m => m.id === "icon")?.isSafe ? "text-emerald-600" : "text-amber-600"}`}>
-                              {processedModules.find(m => m.id === "icon")?.isSafe ? (
-                                <>
-                                  <Check size={11} className="shrink-0" />
-                                  <span>Original Icon</span>
-                                </>
-                              ) : (
-                                <>
-                                  <AlertTriangle size={11} className="shrink-0" />
-                                  <span>Similar to Known App</span>
-                                </>
-                              )}
-                            </span>
-                          </span>
-                        )}
+                        <span
+                          className="hidden sm:inline-flex items-center gap-1.5 text-slate-600"
+                          title={`Model Architecture: ${activeModelMeta.type}`}
+                        >
+                          <span>Architecture:</span>
+                          <strong className="text-slate-700 truncate max-w-[200px]">{activeModelMeta.type}</strong>
+                        </span>
                         <span className="text-emerald-600 font-semibold flex items-center gap-1 shrink-0">
                           <Check size={11} className="text-emerald-600 shrink-0" />
                           <span>Validated on Test Set</span>
