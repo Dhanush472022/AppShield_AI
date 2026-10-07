@@ -19,7 +19,9 @@ AppShield AI is an enterprise-grade Android security and fraud-risk intelligence
 | **Authentication Suite** | JWT authentication, **Google OAuth 2.0**, and **6-Digit Email OTP Password Reset** via SMTP. |
 | **Multi-Input Scanning** | Supports 5 scan modalities: Google Play Store URL, Direct APK Download URL, Local APK File Upload, Package Name lookup, and SHA-256 Hash query. |
 | **Batch Scanning & PDF Reports** | Multi-app batch scanning with on-demand forensic PDF dossiers and executive summary reports. |
-| **Adaptive Layout** | Dynamic ROC curve display that automatically expands to full width when screenshots are absent (e.g. direct APK downloads). |
+| **Dynamic ROC Discrimination Curve** | Live ROC curve calibrated to active classifier architecture with dynamic operating threshold tracking $(\tau, \text{FPR}, \text{TPR})$ mapped directly from scan risk scores, adaptive pill layout, and 5-fold CV test validation. |
+| **Pure SVG Vector Interface** | Crisp, professional UI with zero emojis — fully styled with modern Lucide SVG vector iconography and collapsible high-density navigation. |
+| **Fully Dynamic Telemetry** | 100% dynamic telemetry across all forensic modules, benchmark comparisons, risk gauges, SHAP explainers, and model operating points. |
 
 ---
 
@@ -134,7 +136,8 @@ http://localhost:3000
 1. **Dashboard (`/dashboard`)**:
    - Live telemetry hero card with 1-decimal Risk Score, AI Certainty, and ML Model consensus.
    - 8-Module forensic security breakdown with plain-English humanized advice.
-   - Interactive ROC Curve and precision-recall graphs.
+   - Dynamic ROC Discrimination Curve calibrated to the active ML classifier with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ mapping and model architecture telemetry.
+   - Adaptive dual layout: automatically expands ROC diagnostics when visual screenshots are absent (e.g. sideloaded/direct APKs).
    - Multi-tab scanned target strip for instant switching between active audits.
    - Built-in AI Security Copilot drawer for real-time natural language inquiries.
 2. **New Scan (`/new-scan`)**:
