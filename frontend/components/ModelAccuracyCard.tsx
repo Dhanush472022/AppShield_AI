@@ -72,13 +72,33 @@ const DEFAULT_METRICS: BenchmarkData = {
   ],
 };
 
+// Persistent module-level cache across route transitions
+let cachedBenchmarkState: BenchmarkData | null = null;
+let cachedShowDetails: boolean = true;
+
 interface ModelAccuracyCardProps {
   collapsed?: boolean;
 }
 
 export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCardProps) {
-  const [data, setData] = useState<BenchmarkData>(DEFAULT_METRICS);
-  const [showDetails, setShowDetails] = useState(true);
+  const [data, setDataState] = useState<BenchmarkData>(() => cachedBenchmarkState || DEFAULT_METRICS);
+  const [showDetails, setShowDetailsState] = useState(cachedShowDetails);
+
+  const setData = (val: BenchmarkData | ((prev: BenchmarkData) => BenchmarkData)) => {
+    setDataState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      cachedBenchmarkState = next;
+      return next;
+    });
+  };
+
+  const setShowDetails = (val: boolean | ((prev: boolean) => boolean)) => {
+    setShowDetailsState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      cachedShowDetails = next;
+      return next;
+    });
+  };
 
   useEffect(() => {
     let isMounted = true;

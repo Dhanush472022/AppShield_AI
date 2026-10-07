@@ -49,30 +49,56 @@ const DEFAULT_PREFERENCES: ScanPreferences = {
   pageSize: 10,
 };
 
+// Persistent module-level cache across route transitions
+let lastSettingsDbStatus: "checking" | "online" | "offline" = "online";
+let lastSettingsScansCount = 0;
+let lastSettingsSystemInfo: { copilotModel?: string; mongoDb?: string; version?: string } = {
+  copilotModel: "gemini-3.5-flash",
+  mongoDb: "appshield_reports",
+  version: "0.1.0",
+};
+let lastSettingsProfile: {
+  email?: string;
+  fullName?: string;
+  username?: string;
+  role?: string;
+} | null = null;
+
 export default function SettingsPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<SettingsTab>("account");
 
   // System & Stats
-  const [dbStatus, setDbStatus] = useState<"checking" | "online" | "offline">("checking");
-  const [scansCount, setScansCount] = useState<number>(0);
-  const [systemInfo, setSystemInfo] = useState<{ copilotModel?: string; mongoDb?: string; version?: string }>({
-    copilotModel: "gemini-3.5-flash",
-    mongoDb: "appshield_reports",
-    version: "0.1.0",
-  });
+  const [dbStatus, setDbStatusState] = useState<"checking" | "online" | "offline">(lastSettingsDbStatus);
+  const [scansCount, setScansCountState] = useState<number>(lastSettingsScansCount);
+  const [systemInfo, setSystemInfoState] = useState<{ copilotModel?: string; mongoDb?: string; version?: string }>(lastSettingsSystemInfo);
   const [isRefreshingStats, setIsRefreshingStats] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [clearMessage, setClearMessage] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
   // User Profile
-  const [profile, setProfile] = useState<{
-    email?: string;
-    fullName?: string;
-    username?: string;
-    role?: string;
-  } | null>(null);
+  const [profile, setProfileState] = useState(lastSettingsProfile);
+
+  const setDbStatus = (val: "checking" | "online" | "offline") => {
+    lastSettingsDbStatus = val;
+    setDbStatusState(val);
+  };
+
+  const setScansCount = (val: number) => {
+    lastSettingsScansCount = val;
+    setScansCountState(val);
+  };
+
+  const setSystemInfo = (val: { copilotModel?: string; mongoDb?: string; version?: string }) => {
+    lastSettingsSystemInfo = val;
+    setSystemInfoState(val);
+  };
+
+  const setProfile = (val: any) => {
+    lastSettingsProfile = val;
+    setProfileState(val);
+  };
 
   // Change Password Form State
   const [currentPassword, setCurrentPassword] = useState("");
@@ -92,12 +118,12 @@ export default function SettingsPage() {
   // Load profile and preferences on mount
   useEffect(() => {
     reloadProfile();
-    fetchStats();
+    fetchStats(false);
     loadPreferences();
 
     const handleUserChanged = () => {
       reloadProfile();
-      fetchStats();
+      fetchStats(true);
     };
     window.addEventListener("appshield_user_changed", handleUserChanged);
     return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
@@ -135,10 +161,10 @@ export default function SettingsPage() {
       .catch(() => {});
   };
 
-  const fetchStats = async () => {
+  const fetchStats = async (force = false) => {
     setIsRefreshingStats(true);
     try {
-      const health = await api.health();
+      const health = await api.health(force);
       if (health) {
         setDbStatus(health.mongodb_online ? "online" : "offline");
         setSystemInfo({
@@ -149,7 +175,7 @@ export default function SettingsPage() {
       } else {
         setDbStatus("offline");
       }
-      const history = await api.scanHistory(100);
+      const history = await api.scanHistory(100, false, force);
       if (history && Array.isArray(history.scans)) {
         setScansCount(history.scans.length);
       }
@@ -950,7 +976,7 @@ export default function SettingsPage() {
                 </div>
                 <button
                   type="button"
-                  onClick={fetchStats}
+                  onClick={() => fetchStats(true)}
                   disabled={isRefreshingStats}
                   className="px-3.5 py-2 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs disabled:opacity-50"
                 >

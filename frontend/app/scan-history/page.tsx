@@ -170,6 +170,11 @@ function exportToCsv(scans: ScanResult[]) {
   document.body.removeChild(link);
 }
 
+// Persistent module-level cache across route transitions
+let lastScansHistoryData: ScanResult[] = [];
+let lastMyScansCount: number = 0;
+let lastTotalOrgScansCount: number = 0;
+
 export default function ScanHistoryPage() {
   const router = useRouter();
   const [profile, setProfile] = useState<{
@@ -214,10 +219,10 @@ export default function ScanHistoryPage() {
   const currentAvatar = profile?.avatarUrl || api.adminAvatar();
   const isAdmin = currentUserRole === "Administrator" || currentUserEmail.startsWith("admin@") || currentUserEmail === "admin";
   const [viewScope, setViewScope] = useState<"my" | "all">("my");
-  const [myScansCount, setMyScansCount] = useState<number>(0);
-  const [totalOrgScansCount, setTotalOrgScansCount] = useState<number>(0);
+  const [myScansCount, setMyScansCountState] = useState<number>(lastMyScansCount);
+  const [totalOrgScansCount, setTotalOrgScansCountState] = useState<number>(lastTotalOrgScansCount);
 
-  const [scans, setScans] = useState<ScanResult[]>([]);
+  const [scans, setScansState] = useState<ScanResult[]>(lastScansHistoryData);
   const [searchTerm, setSearchTerm] = useState("");
   const [riskFilter, setRiskFilter] = useState("all");
   const [methodFilter, setMethodFilter] = useState("all");
@@ -227,6 +232,24 @@ export default function ScanHistoryPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const pageSize = 10;
+
+  const setScans = (val: ScanResult[] | ((prev: ScanResult[]) => ScanResult[])) => {
+    setScansState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      lastScansHistoryData = next;
+      return next;
+    });
+  };
+
+  const setMyScansCount = (val: number) => {
+    lastMyScansCount = val;
+    setMyScansCountState(val);
+  };
+
+  const setTotalOrgScansCount = (val: number) => {
+    lastTotalOrgScansCount = val;
+    setTotalOrgScansCountState(val);
+  };
 
   // Deletion and confirmation state
   const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
@@ -318,41 +341,55 @@ export default function ScanHistoryPage() {
       } catch {}
     }
 
-    const fetchAll = isAdmin && viewScope === "all";
-    api
-      .scanHistory(100, fetchAll)
-      .then((r) => {
-        const fetchedScans: ScanResult[] = r?.scans ?? [];
-        const combined = [...cachedScans];
-        const seen = new Set(combined.map((s) => s.scan_id));
-        for (const s of fetchedScans) {
-          if (!seen.has(s.scan_id)) {
-            seen.add(s.scan_id);
-            combined.push(s);
-          }
-        }
-        setScans(combined);
-        if (!fetchAll) {
-          setMyScansCount(combined.length);
-        }
-      })
-      .catch(() => {
-        setScans(cachedScans);
-      });
-
     if (isAdmin) {
-      api.scanHistory(100, true).then((allR) => {
-        setTotalOrgScansCount(allR?.scans?.length ?? 0);
-      }).catch(() => {});
-      api.scanHistory(100, false).then((myR) => {
-        setMyScansCount(myR?.scans?.length ?? 0);
-      }).catch(() => {});
+      api
+        .scanHistory(100, true)
+        .then((r) => {
+          const fetchedScans: ScanResult[] = r?.scans ?? [];
+          const totalCount = fetchedScans.length;
+          setTotalOrgScansCount(totalCount);
+
+          const myScans = fetchedScans.filter((s) => {
+            const scanOwner = (s.user_email || s.scanned_by || "").toLowerCase();
+            return !currentUserEmail || scanOwner === currentUserEmail;
+          });
+          setMyScansCount(myScans.length);
+
+          const targetList = viewScope === "all" ? fetchedScans : myScans;
+          const combined = [...cachedScans];
+          const seen = new Set(combined.map((s) => s.scan_id));
+          for (const s of targetList) {
+            if (!seen.has(s.scan_id)) {
+              seen.add(s.scan_id);
+              combined.push(s);
+            }
+          }
+          setScans(combined);
+        })
+        .catch(() => {
+          if (cachedScans.length > 0) setScans(cachedScans);
+        });
     } else {
-      api.scanHistory(100, false).then((myR) => {
-        const count = myR?.scans?.length ?? 0;
-        setMyScansCount(count);
-        setTotalOrgScansCount(count);
-      }).catch(() => {});
+      api
+        .scanHistory(100, false)
+        .then((r) => {
+          const myScans: ScanResult[] = r?.scans ?? [];
+          setMyScansCount(myScans.length);
+          setTotalOrgScansCount(myScans.length);
+
+          const combined = [...cachedScans];
+          const seen = new Set(combined.map((s) => s.scan_id));
+          for (const s of myScans) {
+            if (!seen.has(s.scan_id)) {
+              seen.add(s.scan_id);
+              combined.push(s);
+            }
+          }
+          setScans(combined);
+        })
+        .catch(() => {
+          if (cachedScans.length > 0) setScans(cachedScans);
+        });
     }
   }, [viewScope, currentUsername, currentUserEmail, isAdmin]);
 

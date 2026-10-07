@@ -631,6 +631,13 @@ interface ChatMessage {
   scanResult?: ScanResult;
 }
 
+// Persistent module-level cache across route transitions
+let lastDashboardScans: Record<string, ScanResult> = {};
+let lastDashboardOpenTabIds: string[] = [];
+let lastDashboardActiveScanId: string | null = null;
+let lastDashboardBenchmark: any = null;
+let lastDashboardProfile: any = null;
+
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -638,10 +645,34 @@ function DashboardContent() {
   const pkgParam = searchParams.get("pkg");
 
   // Dynamic Scan State
-  const [scans, setScans] = useState<Record<string, ScanResult>>({});
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [activeScanId, setActiveScanId] = useState<string | null>(null);
-  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(true);
+  const [scans, setScansState] = useState<Record<string, ScanResult>>(lastDashboardScans);
+  const [openTabIds, setOpenTabIdsState] = useState<string[]>(lastDashboardOpenTabIds);
+  const [activeScanId, setActiveScanIdState] = useState<string | null>(lastDashboardActiveScanId);
+  const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(() => Object.keys(lastDashboardScans).length === 0);
+
+  const setScans = (val: Record<string, ScanResult> | ((prev: Record<string, ScanResult>) => Record<string, ScanResult>)) => {
+    setScansState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      lastDashboardScans = next;
+      return next;
+    });
+  };
+
+  const setOpenTabIds = (val: string[] | ((prev: string[]) => string[])) => {
+    setOpenTabIdsState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      lastDashboardOpenTabIds = next;
+      return next;
+    });
+  };
+
+  const setActiveScanId = (val: string | null | ((prev: string | null) => string | null)) => {
+    setActiveScanIdState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      lastDashboardActiveScanId = next;
+      return next;
+    });
+  };
 
   // Active Scan object
   const activeScan: ScanResult | null = activeScanId && scans[activeScanId] ? scans[activeScanId] : null;
@@ -681,7 +712,12 @@ function DashboardContent() {
   const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null);
   const [viewMode, setViewMode] = useState<"simple" | "technical">("simple");
   const [rocHover, setRocHover] = useState<{ fpr: number; tpr: number; x: number; y: number } | null>(null);
-  const [liveBenchmark, setLiveBenchmark] = useState<any>(null);
+  const [liveBenchmark, setLiveBenchmarkState] = useState<any>(lastDashboardBenchmark);
+
+  const setLiveBenchmark = (val: any) => {
+    lastDashboardBenchmark = val;
+    setLiveBenchmarkState(val);
+  };
 
   useEffect(() => {
     api.getBenchmark?.()
@@ -696,13 +732,12 @@ function DashboardContent() {
 
   // User Identity & Profile Dropdown
   const [userMenuOpen, setUserMenuOpen] = useState<boolean>(false);
-  const [profile, setProfile] = useState<{
-    email?: string;
-    fullName?: string;
-    username?: string;
-    avatarUrl?: string;
-    role?: string;
-  } | null>(null);
+  const [profile, setProfileState] = useState<any>(lastDashboardProfile);
+
+  const setProfile = (val: any) => {
+    lastDashboardProfile = val;
+    setProfileState(val);
+  };
 
   const reloadProfile = () => {
     api.getCurrentUser?.()
@@ -800,7 +835,9 @@ function DashboardContent() {
   // Load Scan Data from backend or session cache
   useEffect(() => {
     const initScans = async () => {
-      setIsLoadingInitial(true);
+      if (Object.keys(lastDashboardScans).length === 0) {
+        setIsLoadingInitial(true);
+      }
       const loaded: Record<string, ScanResult> = {};
       const tabOrder: string[] = [];
       const currentUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();

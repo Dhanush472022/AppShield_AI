@@ -140,6 +140,7 @@ export function clearUserSessionScans() {
 function setAdminToken(token: string, remember: boolean) {
   if (typeof window === "undefined") return;
   clearUserSessionScans();
+  invalidateApiCache();
   if (remember) {
     window.localStorage.setItem(ADMIN_TOKEN_KEY, token);
     window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
@@ -151,6 +152,7 @@ function setAdminToken(token: string, remember: boolean) {
 
 function clearAdminToken() {
   if (typeof window === "undefined") return;
+  invalidateApiCache();
   window.localStorage.removeItem(ADMIN_TOKEN_KEY);
   window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
   clearUserSessionScans();
@@ -190,11 +192,73 @@ function request(path: string, init: RequestInit = {}, timeoutMs = 120000) {
     .finally(() => clearTimeout(timer));
 }
 
+/* ─── High-Performance Client Cache & Inflight Deduplication ───────── */
+interface CacheRecord<T> {
+  data: T;
+  expiresAt: number;
+}
+
+const memoryCache = new Map<string, CacheRecord<any>>();
+const inflightPromises = new Map<string, Promise<any>>();
+
+export function invalidateApiCache(prefix?: string) {
+  if (!prefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of Array.from(memoryCache.keys())) {
+    if (key.startsWith(prefix)) {
+      memoryCache.delete(key);
+    }
+  }
+}
+
+function cachedRequest<T>(
+  key: string,
+  fetcher: () => Promise<T>,
+  ttlMs = 30000,
+  forceFresh = false
+): Promise<T> {
+  const now = Date.now();
+  if (!forceFresh) {
+    const cached = memoryCache.get(key);
+    if (cached && now < cached.expiresAt) {
+      return Promise.resolve(cached.data);
+    }
+  }
+
+  const existingInflight = inflightPromises.get(key);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const p = fetcher()
+    .then((data) => {
+      memoryCache.set(key, {
+        data,
+        expiresAt: Date.now() + ttlMs,
+      });
+      inflightPromises.delete(key);
+      return data;
+    })
+    .catch((err) => {
+      inflightPromises.delete(key);
+      const stale = memoryCache.get(key);
+      if (stale) return stale.data;
+      throw err;
+    });
+
+  inflightPromises.set(key, p);
+  return p;
+}
+
 export const api = {
-  health: () => request("/api/health"),
-  checkMongoStatus: async (): Promise<boolean> => {
+  health: (forceFresh = false) =>
+    cachedRequest("system:health", () => request("/api/health"), 15000, forceFresh),
+
+  checkMongoStatus: async (forceFresh = false): Promise<boolean> => {
     try {
-      const res = await request("/api/health");
+      const res = await api.health(forceFresh);
       return res?.mongodb_online === true || res?.mongodb === "connected";
     } catch {
       return false;
@@ -307,11 +371,11 @@ export const api = {
   adminInitials: () => getEmailInitials(getAdminEmail(), getAdminFullName()),
   getEmailInitials,
   adminRole: () => getAdminRole(),
-  getCurrentUser: async () => {
+  getCurrentUser: async (forceFresh = false) => {
     try {
       const token = getAdminToken();
       if (!token) return null;
-      return await request("/api/auth/me");
+      return await cachedRequest("auth:me", () => request("/api/auth/me"), 60000, forceFresh);
     } catch {
       return null;
     }
@@ -322,6 +386,7 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
+    invalidateApiCache("auth:me");
     if (res?.access_token) {
       setAdminToken(res.access_token, true);
       if (typeof window !== "undefined") {
@@ -347,6 +412,7 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, full_name: fullName }),
       });
+      invalidateApiCache();
       if (res?.access_token) {
         setAdminToken(res.access_token, true);
         if (typeof window !== "undefined") {
@@ -367,6 +433,7 @@ export const api = {
       };
       const b64 = btoa(JSON.stringify(payload));
       const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
+      invalidateApiCache();
       setAdminToken(mockToken, true);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("appshield_user_changed"));
@@ -403,71 +470,127 @@ export const api = {
       method: "POST",
       body: form,
     });
+    invalidateApiCache("auth:me");
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_user_changed"));
     }
     return res;
   },
 
-  scanPlayUrl: (url: string, modelName?: string, enabledModules?: string) => {
+  scanPlayUrl: async (url: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("url", url);
     if (modelName) form.append("model_name", modelName);
     if (enabledModules) form.append("enabled_modules", enabledModules);
-    return request("/api/scan/play-url", { method: "POST", body: form });
+    const res = await request("/api/scan/play-url", { method: "POST", body: form });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
   },
 
-  scanPackageName: (packageName: string, modelName?: string, enabledModules?: string) => {
+  scanPackageName: async (packageName: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("package_name", packageName);
     if (modelName) form.append("model_name", modelName);
     if (enabledModules) form.append("enabled_modules", enabledModules);
-    return request("/api/scan/package-name", { method: "POST", body: form });
+    const res = await request("/api/scan/package-name", { method: "POST", body: form });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
   },
 
-  scanApkUrl: (url: string, modelName?: string, trackerId?: string, enabledModules?: string) => {
+  scanApkUrl: async (url: string, modelName?: string, trackerId?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("url", url);
     if (modelName) form.append("model_name", modelName);
     if (trackerId) form.append("tracker_id", trackerId);
     if (enabledModules) form.append("enabled_modules", enabledModules);
-    return request("/api/scan/apk-url", { method: "POST", body: form }, 600000);
+    const res = await request("/api/scan/apk-url", { method: "POST", body: form }, 600000);
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
   },
 
   getApkDownloadProgress: (trackerId: string) =>
     request(`/api/scan/apk-download-progress/${encodeURIComponent(trackerId)}`, {}, 15000),
 
-  scanApkUpload: (file: File, modelName?: string, enabledModules?: string) => {
+  scanApkUpload: async (file: File, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("file", file);
     if (modelName) form.append("model_name", modelName);
     if (enabledModules) form.append("enabled_modules", enabledModules);
-    return request("/api/scan/apk-upload", { method: "POST", body: form }, 600000);
+    const res = await request("/api/scan/apk-upload", { method: "POST", body: form }, 600000);
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
   },
 
-  scanByHash: (sha256: string, modelName?: string, enabledModules?: string) => {
+  scanByHash: async (sha256: string, modelName?: string, enabledModules?: string) => {
     const form = new FormData();
     form.append("sha256", sha256);
     if (modelName) form.append("model_name", modelName);
     if (enabledModules) form.append("enabled_modules", enabledModules);
-    return request("/api/scan/hash", { method: "POST", body: form });
+    const res = await request("/api/scan/hash", { method: "POST", body: form });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
   },
 
-  scanHistory: (limit = 20, allUsers = false) =>
-    request(`/api/scan/history?limit=${limit}${allUsers ? "&all_users=true" : ""}`),
+  scanHistory: (limit = 20, allUsers = false, forceFresh = false) =>
+    cachedRequest(
+      `scanHistory:${limit}:${allUsers}`,
+      () => request(`/api/scan/history?limit=${limit}${allUsers ? "&all_users=true" : ""}`),
+      30000,
+      forceFresh
+    ),
   getScan: (scanId: string) => request(`/api/scan/${scanId}`),
-  deleteScan: (scanId: string) => request(`/api/scan/${scanId}`, { method: "DELETE" }),
-  deleteScansBatch: (scanIds: string[]) =>
-    request("/api/scan/delete-batch", {
+  deleteScan: async (scanId: string) => {
+    const res = await request(`/api/scan/${scanId}`, { method: "DELETE" });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
+  },
+  deleteScansBatch: async (scanIds: string[]) => {
+    const res = await request("/api/scan/delete-batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ scan_ids: scanIds }),
-    }),
-  clearScanHistory: () => request("/api/scan/history", { method: "DELETE" }),
+    });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
+  },
+  clearScanHistory: async () => {
+    const res = await request("/api/scan/history", { method: "DELETE" });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
+  },
 
-  getBenchmark: () => request("/api/models/benchmark"),
+  getBenchmark: (forceFresh = false) =>
+    cachedRequest("models:benchmark", () => request("/api/models/benchmark"), 300000, forceFresh),
 
-  trainModels: () => request("/api/models/train", { method: "POST" }),
+  trainModels: async () => {
+    const res = await request("/api/models/train", { method: "POST" });
+    invalidateApiCache("models:benchmark");
+    return res;
+  },
 
   trainingStatus: () => request("/api/models/train/status"),
 
@@ -488,12 +611,18 @@ export const api = {
 
   downloadPdfReport: (scanId: string) => `${API_BASE}/api/reports/${scanId}/pdf`,
 
-  batchScan: (items: Array<{ input_type: string; target: string; name?: string }>, modelName?: string, analysisDepth?: string) =>
-    request("/api/scan/batch", {
+  batchScan: async (items: Array<{ input_type: string; target: string; name?: string }>, modelName?: string, analysisDepth?: string) => {
+    const res = await request("/api/scan/batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items, model_name: modelName, analysis_depth: analysisDepth }),
-    }),
+    });
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
+  },
 
   downloadBatchPdfReport: async (scanIds: string[]) => {
     const res = await fetch(`${API_BASE}/api/reports/batch/pdf`, {
@@ -525,7 +654,18 @@ export const api = {
     return request("/api/copilot/chat", { method: "POST", body: form }, 600000);
   },
 
-  getSystemHealth: () => request("/api/health"),
+  getSystemHealth: (forceFresh = false) => api.health(forceFresh),
+
+  invalidateScanCache: () => {
+    invalidateApiCache("scanHistory");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+  },
+
+  invalidateAllCaches: () => {
+    invalidateApiCache();
+  },
 
   logout: () => {
     clearAdminToken();

@@ -46,21 +46,49 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+// Persistent module-level state across page navigation
+let lastScansCount: number | null = null;
+let lastIsMongoOnline: boolean = true;
+let lastCollapsed: boolean = false;
+let lastSidebarProfile: {
+  email?: string;
+  fullName?: string;
+  username?: string;
+  avatarUrl?: string;
+  role?: string;
+} | null = null;
+
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [collapsed, setCollapsed] = useState(false);
-  const [scansCount, setScansCount] = useState<number | null>(null);
-  const [isMongoOnline, setIsMongoOnline] = useState(true);
+  const [collapsed, setCollapsedState] = useState(lastCollapsed);
+  const [scansCount, setScansCountState] = useState<number | null>(lastScansCount);
+  const [isMongoOnline, setIsMongoOnlineState] = useState(lastIsMongoOnline);
   const [mounted, setMounted] = useState(false);
+  const [profile, setProfileState] = useState(lastSidebarProfile);
 
-  const [profile, setProfile] = useState<{
-    email?: string;
-    fullName?: string;
-    username?: string;
-    avatarUrl?: string;
-    role?: string;
-  } | null>(null);
+  const setCollapsed = (val: boolean | ((prev: boolean) => boolean)) => {
+    setCollapsedState((prev) => {
+      const next = typeof val === "function" ? val(prev) : val;
+      lastCollapsed = next;
+      return next;
+    });
+  };
+
+  const setScansCount = (val: number | null) => {
+    lastScansCount = val;
+    setScansCountState(val);
+  };
+
+  const setIsMongoOnline = (val: boolean) => {
+    lastIsMongoOnline = val;
+    setIsMongoOnlineState(val);
+  };
+
+  const setProfile = (val: any) => {
+    lastSidebarProfile = val;
+    setProfileState(val);
+  };
 
   const reloadProfile = () => {
     api.getCurrentUser?.()
@@ -82,21 +110,28 @@ export default function Sidebar() {
     setMounted(true);
     reloadProfile();
 
+    // Prefetch all primary navigation routes in the background
+    NAV_ITEMS.forEach((item) => {
+      try {
+        router.prefetch(item.href);
+      } catch {}
+    });
+
     const handleUserChanged = () => reloadProfile();
     window.addEventListener("appshield_user_changed", handleUserChanged);
     return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
-  }, []);
+  }, [router]);
 
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;
     if (profile?.username) return profile.username;
-    if (!mounted) return "User";
+    if (!mounted && !lastSidebarProfile) return "User";
     return api.adminFullName?.() || api.adminUsername() || "User";
   }, [mounted, profile]);
 
   const adminEmail = useMemo(() => {
     if (profile?.email) return profile.email;
-    if (!mounted) return null;
+    if (!mounted && !lastSidebarProfile) return null;
     return api.adminEmail?.() || null;
   }, [mounted, profile]);
 
@@ -106,7 +141,7 @@ export default function Sidebar() {
         ? "Administrator"
         : "User";
     }
-    if (!mounted) return "User";
+    if (!mounted && !lastSidebarProfile) return "User";
     return api.adminRole() || "User";
   }, [mounted, profile]);
 
@@ -117,10 +152,10 @@ export default function Sidebar() {
   useEffect(() => {
     let active = true;
 
-    const checkStatus = () => {
+    const checkStatus = (force = false) => {
       // 1. Check real MongoDB Atlas connectivity
       api
-        .checkMongoStatus?.()
+        .checkMongoStatus?.(force)
         .then((online) => {
           if (active) setIsMongoOnline(Boolean(online));
         })
@@ -130,33 +165,35 @@ export default function Sidebar() {
 
       // 2. Fetch scan history count independently
       api
-        .scanHistory(100)
+        .scanHistory(100, false, force)
         .then((res) => {
           if (active && res && Array.isArray(res.scans)) {
             setScansCount(res.scans.length);
-          } else if (active) {
+          } else if (active && scansCount === null) {
             setScansCount(0);
           }
         })
         .catch(() => {
-          if (active) setScansCount(0);
+          if (active && scansCount === null) setScansCount(0);
         });
     };
 
     checkStatus();
-    const interval = setInterval(checkStatus, 10000);
+    const interval = setInterval(() => checkStatus(true), 20000);
 
-    const handleUserChanged = () => {
-      checkStatus();
-    };
+    const handleUserChanged = () => checkStatus(true);
+    const handleScansUpdated = () => checkStatus(true);
+
     window.addEventListener("appshield_user_changed", handleUserChanged);
+    window.addEventListener("appshield_scans_updated", handleScansUpdated);
 
     return () => {
       active = false;
       clearInterval(interval);
       window.removeEventListener("appshield_user_changed", handleUserChanged);
+      window.removeEventListener("appshield_scans_updated", handleScansUpdated);
     };
-  }, [pathname, profile?.email]);
+  }, [profile?.email]);
 
   const isCurrentActive = (href: string) => {
     if (href === "/dashboard") {
@@ -182,6 +219,7 @@ export default function Sidebar() {
         <div className="h-14 px-4 flex items-center justify-between border-b border-slate-100">
           <Link
             href="/dashboard"
+            prefetch={true}
             className="flex items-center gap-2.5 overflow-hidden group cursor-pointer"
             title="AppShield AI Platform"
           >
@@ -222,6 +260,12 @@ export default function Sidebar() {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
+                onMouseEnter={() => {
+                  try {
+                    router.prefetch(item.href);
+                  } catch {}
+                }}
                 className={clsx(
                   "group relative flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer",
                   active
