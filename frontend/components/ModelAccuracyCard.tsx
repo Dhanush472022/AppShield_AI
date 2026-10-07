@@ -1,6 +1,6 @@
 "use client";
 import React, { useState, useEffect } from "react";
-import { Cpu, Layers, ChevronDown, ChevronUp, Sparkles, Check } from "lucide-react";
+import { Cpu, Layers, ChevronDown, ChevronUp } from "lucide-react";
 import clsx from "clsx";
 import { api } from "@/lib/api";
 
@@ -79,10 +79,8 @@ interface ModelAccuracyCardProps {
 export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCardProps) {
   const [data, setData] = useState<BenchmarkData>(DEFAULT_METRICS);
   const [showDetails, setShowDetails] = useState(true);
-  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
     let isMounted = true;
 
     api

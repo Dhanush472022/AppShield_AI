@@ -10,7 +10,6 @@ Classifier path:
 """
 from collections import Counter
 from functools import lru_cache
-from pathlib import Path
 import re
 from typing import Dict, List, Optional, Tuple
 

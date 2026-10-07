@@ -19,7 +19,6 @@ import {
   LogOut,
   Save,
   Check,
-  Server,
   Cpu,
   HardDrive,
   FileText,

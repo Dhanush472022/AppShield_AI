@@ -12,10 +12,8 @@ Extracts, enriches, and ingests:
 import logging
 import random
 import time
-from pathlib import Path
-from typing import Dict, List
+from typing import List
 
-import numpy as np
 import pandas as pd
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")

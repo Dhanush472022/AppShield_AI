@@ -12,13 +12,12 @@ import unicodedata
 import urllib.request
 from datetime import datetime, timezone
 from io import BytesIO
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.colors import HexColor, white, black
 from reportlab.lib.utils import ImageReader
-from PIL import Image
 
 
 class ReportColors:
@@ -904,7 +903,6 @@ class PDFReportGenerator:
         
         # Dynamic factors from SHAP / scan findings
         top_contrib = self.scan.get("top_contributors") or []
-        flag_reasons = self.scan.get("flag_reasons") or []
         
         if top_contrib and len(top_contrib) >= 3:
             factors = []

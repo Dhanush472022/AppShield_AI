@@ -1,7 +1,6 @@
 """
 PDF report generation for completed scans.
 """
-from datetime import datetime, timezone
 from typing import List, Optional
 import tempfile
 
@@ -9,7 +8,6 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.db.mongo import scans_collection
 from app.routers.scan import get_scan_by_id
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])

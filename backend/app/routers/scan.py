@@ -36,7 +36,6 @@ from app.config import settings
 from app.routers.auth import get_optional_user
 
 try:
-    from androguard.misc import AnalyzeAPK
     from androguard.core.apk import APK
     ANDROGUARD_AVAILABLE = True
 except ImportError:
@@ -657,7 +656,6 @@ def run_pipeline(
         for r in cert_reasons
     )
 
-    dev_reasons = developer_output.get("reasons", [])
     is_unverified_dev = developer_output.get("score", 0) >= 0.4 or not collected.get("developer_info", {}).get("is_verified", False)
 
     is_unofficial_app = (

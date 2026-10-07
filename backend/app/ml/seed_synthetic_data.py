@@ -10,7 +10,6 @@ Usage: python -m app.ml.seed_synthetic_data
 """
 import numpy as np
 import pandas as pd
-from pathlib import Path
 
 from app.fusion.fusion_engine import FEATURE_ORDER
 from app.config import settings

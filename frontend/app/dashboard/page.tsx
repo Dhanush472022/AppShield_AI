@@ -2,12 +2,9 @@
 
 import React, { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
 import {
   Shield,
   Search,
-  Clock,
-  Settings,
   RotateCw,
   Download,
   CheckCircle2,
@@ -20,28 +17,18 @@ import {
   Image as ImageIcon,
   Smartphone,
   FileText,
-  Paperclip,
   Send,
   X,
-  Plus,
   Info,
-  ExternalLink,
   ChevronRight,
   AlertTriangle,
   Sparkles,
   Check,
-  UploadCloud,
   ChevronDown,
   Bot,
   Copy,
-  Hash,
-  Database,
-  BrainCircuit,
-  Layers,
-  ArrowRight,
   Trash2,
   ShieldAlert,
-  Cpu,
   Activity,
 } from "lucide-react";
 import { api, getEmailInitials } from "@/lib/api";
@@ -655,7 +642,6 @@ function DashboardContent() {
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [activeScanId, setActiveScanId] = useState<string | null>(null);
   const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(true);
-  const [recentScansList, setRecentScansList] = useState<any[]>([]);
 
   // Active Scan object
   const activeScan: ScanResult | null = activeScanId && scans[activeScanId] ? scans[activeScanId] : null;
@@ -667,7 +653,6 @@ function DashboardContent() {
   const [selectedModule, setSelectedModule] = useState<ProcessedModule | null>(null);
   const [newScanInput, setNewScanInput] = useState<string>("");
   const [isScanningBackend, setIsScanningBackend] = useState<boolean>(false);
-  const [scanStatusMessage, setScanStatusMessage] = useState<string>("");
 
   // Direct APK Download Live Telemetry (visible exclusively for direct APK download links)
   const [apkDownloadState, setApkDownloadState] = useState<{
@@ -694,7 +679,6 @@ function DashboardContent() {
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [screenshotGridRows, setScreenshotGridRows] = useState<2 | 3>(2);
   const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null);
-  const [copiedHash, setCopiedHash] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"simple" | "technical">("simple");
   const [rocHover, setRocHover] = useState<{ fpr: number; tpr: number; x: number; y: number } | null>(null);
   const [liveBenchmark, setLiveBenchmark] = useState<any>(null);
@@ -719,7 +703,6 @@ function DashboardContent() {
     avatarUrl?: string;
     role?: string;
   } | null>(null);
-  const [avatarError, setAvatarError] = useState(false);
 
   const reloadProfile = () => {
     api.getCurrentUser?.()
@@ -732,7 +715,6 @@ function DashboardContent() {
             avatarUrl: data.avatar_url,
             role: data.role,
           });
-          setAvatarError(false);
         }
       })
       .catch(() => {});
@@ -745,10 +727,6 @@ function DashboardContent() {
     return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
   }, []);
 
-  useEffect(() => {
-    setAvatarError(false);
-  }, [profile?.avatarUrl]);
-
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;
     if (profile?.username) return profile.username;
@@ -758,11 +736,6 @@ function DashboardContent() {
   const adminEmail = useMemo(() => {
     if (profile?.email) return profile.email;
     return api.adminEmail?.() || null;
-  }, [profile]);
-
-  const adminAvatar = useMemo(() => {
-    if (profile?.avatarUrl) return profile.avatarUrl;
-    return api.adminAvatar?.() || null;
   }, [profile]);
 
   const adminRole = useMemo(() => {
@@ -784,8 +757,6 @@ function DashboardContent() {
   const [copilotInput, setCopilotInput] = useState<string>("");
   const [isCopilotTyping, setIsCopilotTyping] = useState<boolean>(false);
   const chatBottomRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const headerFileInputRef = useRef<HTMLInputElement>(null);
   const previousScanIdRef = useRef<string | null>(null);
 
   // Client mount
@@ -838,18 +809,15 @@ function DashboardContent() {
       try {
         const historyRes = await api.scanHistory(50);
         if (historyRes && Array.isArray(historyRes.scans)) {
-          setRecentScansList(historyRes.scans);
           for (const s of historyRes.scans) {
             if (s.scan_id) {
               loaded[s.scan_id] = s;
               tabOrder.push(s.scan_id);
             }
           }
-        } else {
-          setRecentScansList([]);
         }
       } catch {
-        setRecentScansList([]);
+        // Continue with fallback scan loading
       }
 
       if (typeof window !== "undefined") {
@@ -969,7 +937,6 @@ function DashboardContent() {
 
     const X_MIN = 36;
     const X_MAX = 300;
-    const Y_MIN = 16;
     const Y_MAX = 112;
     const WIDTH = 264;
     const HEIGHT = 96;
@@ -1049,7 +1016,6 @@ function DashboardContent() {
     };
   }, [overallScore, activeScan?.model_used, activeModelMeta]);
 
-  const scoreThemeColor = isSafe ? "#10b981" : isSuspicious ? "#f59e0b" : "#f43f5e";
   const riskTitle = isCriticalOverride
     ? "High Risk — Dangerous Permissions"
     : isSafe
@@ -1069,14 +1035,6 @@ function DashboardContent() {
     : isSuspicious
     ? "bg-amber-50 text-amber-700 border-amber-200"
     : "bg-rose-50 text-rose-700 border-rose-200";
-
-  const dynamicVerdictTitle = isCriticalOverride
-    ? "High Risk — Unofficial App Requesting Dangerous Permissions"
-    : isSafe
-    ? "Application Verified — No Immediate Threats Detected"
-    : isSuspicious
-    ? "Elevated Threat Signatures Flagged"
-    : "Critical Fraudulent Behavior Detected";
 
   const dynamicVerdictSummary = activeScan?.flag_reasons && activeScan.flag_reasons.length > 0
     ? activeScan.flag_reasons.map((f: any) => f.reason).join(" ")
@@ -1110,7 +1068,6 @@ function DashboardContent() {
     if (!input && !uploadedFile) return;
 
     setIsScanningBackend(true);
-    setScanStatusMessage("Connecting to AppShield Threat Engine...");
 
     let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -1119,7 +1076,6 @@ function DashboardContent() {
 
       if (uploadedFile) {
         setApkDownloadState(null);
-        setScanStatusMessage(`Uploading and decompiling ${uploadedFile.name}...`);
         resultScan = await api.scanApkUpload(uploadedFile);
       } else {
         const isPlayStore = input.includes("play.google.com") || input.startsWith("market://details");
@@ -1128,11 +1084,9 @@ function DashboardContent() {
 
         if (isPlayStore) {
           setApkDownloadState(null);
-          setScanStatusMessage("Querying Google Play Store metadata and telemetry...");
           resultScan = await api.scanPlayUrl(input);
         } else if (isUrl) {
           const trackerId = `track-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-          setScanStatusMessage("Connecting to remote APK server...");
           setApkDownloadState({
             visible: true,
             active: true,
@@ -1155,9 +1109,6 @@ function DashboardContent() {
                   status: (prog.status as any) || "downloading",
                   message: prog.message || "Downloading APK...",
                 });
-                if (prog.message) {
-                  setScanStatusMessage(prog.message);
-                }
               }
             } catch {}
           }, 350);
@@ -1190,11 +1141,9 @@ function DashboardContent() {
           }
         } else if (isHash) {
           setApkDownloadState(null);
-          setScanStatusMessage("Querying cryptographic SHA-256 database...");
           resultScan = await api.scanByHash(input);
         } else {
           setApkDownloadState(null);
-          setScanStatusMessage(`Querying package identifier ${input}...`);
           resultScan = await api.scanPackageName(input);
         }
       }
@@ -1224,7 +1173,6 @@ function DashboardContent() {
     } finally {
       if (pollTimer) clearInterval(pollTimer);
       setIsScanningBackend(false);
-      setScanStatusMessage("");
     }
   };
 
@@ -1332,8 +1280,6 @@ function DashboardContent() {
 
   const handleCopyHash = (text: string) => {
     navigator.clipboard.writeText(text);
-    setCopiedHash(true);
-    setTimeout(() => setCopiedHash(false), 2000);
   };
 
   const handleClearChat = () => {

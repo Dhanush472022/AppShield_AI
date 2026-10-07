@@ -5,13 +5,11 @@ Trains the Fake & Fraudulent App Review NLP Classifier using:
 Saves the trained pipeline to datasets/reviews/processed/fake_review_model.joblib
 """
 import pandas as pd
-import numpy as np
 import joblib
-from pathlib import Path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.metrics import classification_report, accuracy_score
+from sklearn.metrics import accuracy_score
 from app.config import settings
 import re
 

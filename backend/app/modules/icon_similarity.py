@@ -4,14 +4,12 @@ Uses fast, robust visual descriptors (HSV color histograms + Canny edge features
 built with OpenCV, matching the pre-computed icon embeddings database.
 """
 from functools import lru_cache
-import io
 from pathlib import Path
 from typing import Dict, Optional
 import hashlib
 
 import cv2
 import numpy as np
-from PIL import Image
 import joblib
 
 from app.config import settings

@@ -112,10 +112,6 @@ export function getEmailInitials(email?: string | null, name?: string | null): s
   return "SA";
 }
 
-function getAdminAvatar() {
-  return null;
-}
-
 function getAdminRole() {
   const payload = getAdminPayload();
   if (!payload) return "User";

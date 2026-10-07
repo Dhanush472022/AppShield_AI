@@ -13,7 +13,7 @@ import logging
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from pymongo import MongoClient
 from app.config import settings
@@ -165,7 +165,7 @@ class LocalFileCollection:
         return _InsertRes()
 
     def update_one(self, filter: dict, update: dict, upsert: bool = False):
-        for doc_id, doc in list(self._data.items()):
+        for doc in list(self._data.values()):
             if _doc_matches(doc, filter):
                 if "$set" in update:
                     doc.update(update["$set"])
@@ -186,7 +186,7 @@ class LocalFileCollection:
             self.insert_one(new_doc)
 
     def update_many(self, filter: dict, update: dict):
-        for doc_id, doc in list(self._data.items()):
+        for doc in list(self._data.values()):
             if _doc_matches(doc, filter):
                 if "$set" in update:
                     doc.update(update["$set"])

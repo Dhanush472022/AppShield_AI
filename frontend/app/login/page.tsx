@@ -1,11 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { User, Mail, Lock, Eye, EyeOff, ShieldCheck, KeyRound, ArrowLeft, CheckCircle2, Shield, Check } from "lucide-react";
+import { Mail, Eye, EyeOff, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { APP_NAME, APP_TAGLINE } from "@/lib/messages";
 
 /* ─── Password Strength Evaluation ─────────────────────────────── */
 interface PasswordStrengthReport {
@@ -97,18 +95,6 @@ function PasswordMicroIndicator({ password }: { password: string }) {
   );
 }
 
-/* ─── AppShield AI Logo ────────────────────────────────────────── */
-function AppShieldLogo({ size = 52 }: { size?: number }) {
-  return (
-    <div
-      style={{ width: size, height: size }}
-      className="rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-700 flex items-center justify-center shadow-lg shadow-blue-500/25"
-    >
-      <ShieldCheck size={size * 0.58} className="text-white" strokeWidth={2.2} />
-    </div>
-  );
-}
-
 /* ─── Google Icon ─────────────────────────────────────────────── */
 function GoogleIcon() {
   return (
@@ -158,7 +144,6 @@ export default function LoginPage() {
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
-  const [resetToken, setResetToken] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
@@ -356,7 +341,6 @@ export default function LoginPage() {
         email: forgotEmail.trim().toLowerCase(),
         otp: cleanOtp,
         new_password: newPassword,
-        reset_token: resetToken || undefined,
       });
       setInfoMessage(res?.message || "Password successfully reset!");
       setMode("forgot_success");
@@ -366,38 +350,6 @@ export default function LoginPage() {
       setSubmitting(false);
     }
   }
-
-  // Dynamic titles and subtitles
-  const sectionMeta = useMemo(() => {
-    switch (mode) {
-      case "signup":
-        return {
-          title: "Create Security Account",
-          subtitle: "Register credentials to audit Android packages",
-        };
-      case "forgot_email":
-        return {
-          title: "Reset Password",
-          subtitle: "Enter your registered email to receive a 6-digit OTP code",
-        };
-      case "forgot_otp":
-        return {
-          title: "Verify OTP & Reset",
-          subtitle: `Enter the 6-digit code sent to ${forgotEmail || "your email"}`,
-        };
-      case "forgot_success":
-        return {
-          title: "Password Updated",
-          subtitle: "Your credentials have been securely updated in the database",
-        };
-      case "login":
-      default:
-        return {
-          title: "Welcome Back",
-          subtitle: "Sign in to access your forensic threat dossiers",
-        };
-    }
-  }, [mode, forgotEmail]);
 
   return (
     <main className="ag-page">

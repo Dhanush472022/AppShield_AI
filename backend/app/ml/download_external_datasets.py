@@ -9,7 +9,6 @@ Automated Downloader & Ingestor for External Cybersecurity Datasets:
 import io
 import zipfile
 import logging
-from pathlib import Path
 import httpx
 import pandas as pd
 from app.config import settings

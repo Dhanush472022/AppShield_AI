@@ -3,8 +3,7 @@ Module 5: Certificate Analysis
 Extracts and validates the APK's signing certificate (SHA256 fingerprint,
 issuer, validity window) against our trusted and malicious certificate registries.
 """
-from typing import Dict, Set, Optional, Tuple
-from pathlib import Path
+from typing import Dict, Optional
 import csv
 import logging
 from app.config import settings

@@ -2,9 +2,9 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import {
-  History, Calendar, Download, Search, CheckCircle2,
-  FileText, BarChart2, MoreHorizontal, ShieldAlert, Shield, ShieldCheck,
-  Play, UploadCloud, Box, Hash, Copy, X, ArrowUpDown, Trash2, AlertTriangle
+  History, Download, Search, CheckCircle2,
+  FileText, BarChart2, ShieldAlert, Shield, ShieldCheck,
+  Play, UploadCloud, Box, Hash, Trash2
 } from "lucide-react";
 import { Link as LinkIcon } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
@@ -221,7 +221,6 @@ export default function ScanHistoryPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [riskFilter, setRiskFilter] = useState("all");
   const [methodFilter, setMethodFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
   const [sortOption, setSortOption] = useState("newest");
   const [timeRange, setTimeRange] = useState("all_time");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -374,10 +373,6 @@ export default function ScanHistoryPage() {
     () => scans.filter((s) => s.overall_risk_score >= 70 || s.prediction === "Fraudulent").length,
     [scans]
   );
-  const highRiskPct = useMemo(
-    () => (totalScans ? ((highRiskCount / totalScans) * 100).toFixed(1) : "0.0"),
-    [totalScans, highRiskCount]
-  );
 
   const mediumRiskCount = useMemo(
     () =>
@@ -388,18 +383,10 @@ export default function ScanHistoryPage() {
       ).length,
     [scans]
   );
-  const mediumRiskPct = useMemo(
-    () => (totalScans ? ((mediumRiskCount / totalScans) * 100).toFixed(1) : "0.0"),
-    [totalScans, mediumRiskCount]
-  );
 
   const lowRiskCount = useMemo(
     () => scans.filter((s) => (s.overall_risk_score < 30 && s.prediction !== "Fraudulent") || s.prediction === "Safe").length,
     [scans]
-  );
-  const lowRiskPct = useMemo(
-    () => (totalScans ? ((lowRiskCount / totalScans) * 100).toFixed(1) : "0.0"),
-    [totalScans, lowRiskCount]
   );
 
   // Filter and sort
@@ -462,12 +449,6 @@ export default function ScanHistoryPage() {
       });
     }
 
-    if (statusFilter !== "all") {
-      if (statusFilter === "completed") {
-        result = result.filter((s) => (s.status || "Completed").toLowerCase() === "completed");
-      }
-    }
-
     result.sort((a, b) => {
       if (sortOption === "newest") {
         const tA = a.scanned_at ? new Date(a.scanned_at).getTime() : 0;
@@ -492,7 +473,7 @@ export default function ScanHistoryPage() {
     });
 
     return result;
-  }, [scans, timeRange, searchTerm, riskFilter, methodFilter, statusFilter, sortOption]);
+  }, [scans, timeRange, searchTerm, riskFilter, methodFilter, sortOption]);
 
   const totalPages = Math.max(1, Math.ceil(filteredScans.length / pageSize));
   const paginatedScans = useMemo(
@@ -705,6 +686,29 @@ export default function ScanHistoryPage() {
                   <option value="past_7d">Past 7 Days</option>
                   <option value="past_30d">Past 30 Days</option>
                 </select>
+
+                <select
+                  value={sortOption}
+                  onChange={(e) => setSortOption(e.target.value)}
+                  className="h-8 px-2.5 rounded-lg text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 focus:outline-none"
+                >
+                  <option value="newest">Newest First</option>
+                  <option value="oldest">Oldest First</option>
+                  <option value="highest_risk">Highest Risk</option>
+                  <option value="lowest_risk">Lowest Risk</option>
+                  <option value="alpha">Alphabetical</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => exportToCsv(filteredScans)}
+                  disabled={!filteredScans.length}
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors disabled:opacity-50"
+                  title="Export filtered records to CSV"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Export CSV</span>
+                </button>
               </div>
             </div>
 

@@ -8,10 +8,8 @@ import json
 import time
 import asyncio
 import logging
-from typing import Optional, List, Dict, Any
-from pathlib import Path
+from typing import Optional, Dict, Any
 from fastapi import APIRouter, Form, UploadFile, File, Depends, HTTPException
-from pydantic import BaseModel
 
 from app.config import settings
 from app.routers.auth import get_optional_user
@@ -101,34 +99,28 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
     score = scan_ctx.get("overall_risk_score", 0)
     score_rounded = int(round(float(score))) if isinstance(score, (int, float)) else 0
     prediction = scan_ctx.get("prediction") or ("Safe" if score_rounded < 30 else "Suspicious" if score_rounded < 70 else "Fraudulent")
-    trust_raw = scan_ctx.get("trust_score")
-    trust_score = round(float(trust_raw), 1) if trust_raw is not None else round(100.0 - float(score_rounded), 1)
-    trust_score_rounded = int(round(trust_score))
 
     confidence = round(float(scan_ctx.get("confidence") or 99.9), 1)
     model_used = scan_ctx.get("model_used") or "LightGBM"
     
     # 8 Forensic Modules
     ms = scan_ctx.get("module_scores") or {}
-    def get_mod_info(key: str, default_score: int):
+    def get_mod_score(key: str, default_score: int) -> int:
         raw = ms.get(key, {})
         s = raw.get("score") if isinstance(raw, dict) else None
         if isinstance(s, (int, float)):
-            sc = round(s * 100) if s <= 1.0 else round(s)
-        else:
-            sc = default_score
-        reasons = raw.get("reasons", []) if isinstance(raw, dict) else []
-        return sc, reasons
+            return round(s * 100) if s <= 1.0 else round(s)
+        return default_score
 
     default_mod_score = min(score_rounded, 10) if score_rounded > 0 else 0
-    perm_score, perm_reasons = get_mod_info("permission_analysis", default_mod_score)
-    rev_score, rev_reasons = get_mod_info("review_analysis", default_mod_score)
-    static_score, static_reasons = get_mod_info("apk_static_analysis", default_mod_score)
-    dev_score, dev_reasons = get_mod_info("developer_reputation", default_mod_score)
-    cert_score, cert_reasons = get_mod_info("certificate_analysis", default_mod_score)
-    icon_score, icon_reasons = get_mod_info("icon_similarity", default_mod_score)
-    screen_score, screen_reasons = get_mod_info("screenshot_analysis", default_mod_score)
-    meta_score, meta_reasons = get_mod_info("metadata_analysis", default_mod_score)
+    perm_score = get_mod_score("permission_analysis", default_mod_score)
+    rev_score = get_mod_score("review_analysis", default_mod_score)
+    static_score = get_mod_score("apk_static_analysis", default_mod_score)
+    dev_score = get_mod_score("developer_reputation", default_mod_score)
+    cert_score = get_mod_score("certificate_analysis", default_mod_score)
+    icon_score = get_mod_score("icon_similarity", default_mod_score)
+    screen_score = get_mod_score("screenshot_analysis", default_mod_score)
+    meta_score = get_mod_score("metadata_analysis", default_mod_score)
     
     permissions = scan_ctx.get("permissions", [])
     flag_reasons = scan_ctx.get("flag_reasons", [])
@@ -302,8 +294,6 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
         raw_score = current_scan.get("overall_risk_score", 0)
         score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0
         prediction = current_scan.get("prediction") or ("Safe" if score < 30 else "Suspicious" if score < 70 else "Fraudulent")
-        trust_raw = current_scan.get("trust_score")
-        trust_score = round(float(trust_raw), 1) if trust_raw is not None else round(100.0 - score, 1)
         confidence = round(float(current_scan.get("confidence") or 99.9), 1)
         permissions = current_scan.get("permissions", [])
 

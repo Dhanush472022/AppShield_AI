@@ -12,8 +12,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
-  Database,
-  ExternalLink,
 } from "lucide-react";
 import clsx from "clsx";
 import { api, getEmailInitials } from "@/lib/api";
@@ -63,7 +61,6 @@ export default function Sidebar() {
     avatarUrl?: string;
     role?: string;
   } | null>(null);
-  const [avatarError, setAvatarError] = useState(false);
 
   const reloadProfile = () => {
     api.getCurrentUser?.()
@@ -76,7 +73,6 @@ export default function Sidebar() {
             avatarUrl: data.avatar_url,
             role: data.role,
           });
-          setAvatarError(false);
         }
       })
       .catch(() => {});
@@ -91,10 +87,6 @@ export default function Sidebar() {
     return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
   }, []);
 
-  useEffect(() => {
-    setAvatarError(false);
-  }, [profile?.avatarUrl]);
-
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;
     if (profile?.username) return profile.username;
@@ -106,12 +98,6 @@ export default function Sidebar() {
     if (profile?.email) return profile.email;
     if (!mounted) return null;
     return api.adminEmail?.() || null;
-  }, [mounted, profile]);
-
-  const adminAvatar = useMemo(() => {
-    if (profile?.avatarUrl) return profile.avatarUrl;
-    if (!mounted) return null;
-    return api.adminAvatar?.() || null;
   }, [mounted, profile]);
 
   const adminRole = useMemo(() => {

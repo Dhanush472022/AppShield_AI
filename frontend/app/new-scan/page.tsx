@@ -3,9 +3,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Play, Link2, Upload, Package, Hash, Loader2,
-  ShieldCheck, MessageSquare, Code2, UserCheck, Award, ImageIcon,
-  FolderArchive, BrainCircuit, FileText, Check, Settings2, ShieldAlert,
-  DownloadCloud, ArrowRight, Sparkles, AlertCircle, RefreshCw
+  Check, Settings2, DownloadCloud, ArrowRight, AlertCircle
 } from "lucide-react";
 import clsx from "clsx";
 import Sidebar from "@/components/Sidebar";

@@ -65,7 +65,7 @@ def generate_reviews_dataset(n_samples=1200):
     rows = []
     
     # 400 Scam / Fraud complaints (label: 1 = Fraud / Alert)
-    for i in range(400):
+    for _ in range(400):
         template = random.choice(SCAM_COMPLAINTS)
         amt = f"${random.randint(20, 500)}"
         text = template.replace("{amt}", amt)
@@ -73,7 +73,7 @@ def generate_reviews_dataset(n_samples=1200):
         rows.append(["Finance_and_Tools", rating, "FRAUD", text, "SCAM_COMPLAINT"])
 
     # 400 Bot Spam Pumps (label: 1 = Bot Spam / Astroturfing)
-    for i in range(400):
+    for _ in range(400):
         text = random.choice(BOT_SPAM_PUMPS)
         # Add slight permutations
         if random.random() < 0.3:
@@ -82,7 +82,7 @@ def generate_reviews_dataset(n_samples=1200):
         rows.append(["Utility_and_Games", rating, "CG", text, "BOT_SPAM"])
 
     # 400 Genuine reviews (label: 0 = Benign)
-    for i in range(400):
+    for _ in range(400):
         text = random.choice(GENUINE_REVIEWS)
         rating = random.choice([3.0, 4.0, 4.0, 5.0])
         rows.append(["Productivity_and_Lifestyle", rating, "OR", text, "GENUINE"])

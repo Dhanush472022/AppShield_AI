@@ -2,8 +2,7 @@
 JWT authentication helpers for admin-only actions.
 """
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
-from typing import Optional, Dict, Any
+from typing import Optional, Dict
 from urllib.parse import urlencode, urlparse
 import base64
 import json
@@ -13,7 +12,6 @@ import re
 
 import httpx
 from pathlib import Path
-import shutil
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, UploadFile, File, status
 from fastapi.responses import RedirectResponse
@@ -25,7 +23,6 @@ from pydantic import BaseModel
 from app.config import settings
 from app.db.mongo import mongo_db
 
-import hashlib
 import logging
 
 logger = logging.getLogger(__name__)
