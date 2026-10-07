@@ -1436,28 +1436,38 @@ def scan_history(
 ):
     from app.routers.auth import is_admin_identity
 
-    # If unauthenticated, operator, or guest: return active recent scans so history is NEVER wiped
+    # 1. If unauthenticated / guest session: strictly return guest-scoped scans
     if not current_user:
         scans_map: Dict[str, dict] = {}
         for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
-            scans_map[scan_id] = sc
+            sc_email = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
+            if sc_email in ("guest@appshield.ai", ""):
+                scans_map[scan_id] = sc
         try:
-            docs = list(scans_collection.find({}, {"_id": 0}).sort("_id", -1).limit(limit))
+            guest_query = {"$or": [
+                {"user_email": "guest@appshield.ai"},
+                {"scanned_by": "guest@appshield.ai"},
+                {"user_email": {"$exists": False}},
+                {"user_email": None},
+                {"user_email": ""},
+            ]}
+            docs = list(scans_collection.find(guest_query, {"_id": 0}).sort("_id", -1).limit(limit))
             for d in docs:
                 sid = d.get("scan_id")
                 if sid and sid not in scans_map:
                     scans_map[sid] = d
         except Exception as e:
-            logger.debug(f"MongoDB history lookup skipped or failed: {e}")
+            logger.debug(f"MongoDB guest history lookup error: {e}")
 
         scans_list = list(scans_map.values())[:limit]
         return {
             "scans": scans_list,
             "total": len(scans_list),
-            "active_user": "operator",
-            "is_admin": True,
+            "active_user": "guest@appshield.ai",
+            "is_admin": False,
         }
 
+    # 2. Authenticated user session
     user_email = (current_user.get("email") or "").strip().lower()
     user_username = (current_user.get("username") or "").strip().lower()
     user_id = current_user.get("user_id")
@@ -1470,39 +1480,40 @@ def scan_history(
         or is_admin_identity(user_username)
     )
 
+    # Security rule: only verified administrators can view all organization scans
+    can_view_all = is_admin and all_users
+
     scans_map: Dict[str, dict] = {}
 
-    # 1. Recent in-memory scans
+    # Check recent in-memory scans
     for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
         sc_email = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
         sc_uid = sc.get("user_id")
 
-        if is_admin or all_users:
+        if can_view_all:
             scans_map[scan_id] = sc
         else:
-            matches_user = (
-                not sc_email
-                or sc_email in ("guest@appshield.ai", "admin@appshield.ai", "")
-                or (user_email and sc_email == user_email)
-                or (user_email and "@" in user_email and sc_email == user_email.split("@")[0])
-                or (user_username and sc_email == user_username)
-                or (sc_uid and user_id and sc_uid == user_id)
-            )
+            matches_user = False
+            if user_email and sc_email == user_email:
+                matches_user = True
+            elif user_email and "@" in user_email and sc_email == user_email.split("@")[0]:
+                matches_user = True
+            elif user_username and sc_email == user_username:
+                matches_user = True
+            elif sc_uid and user_id and sc_uid == user_id:
+                matches_user = True
+            elif is_admin and (sc_email.startswith("admin@") or sc_email == "admin"):
+                matches_user = True
+
             if matches_user:
                 scans_map[scan_id] = sc
 
-    # 2. Merge with MongoDB docs
+    # Merge with MongoDB docs
     try:
-        if is_admin or all_users:
+        if can_view_all:
             mongo_query = {}
         else:
-            user_or_conds = [
-                {"user_email": "guest@appshield.ai"},
-                {"scanned_by": "guest@appshield.ai"},
-                {"user_email": {"$exists": False}},
-                {"user_email": None},
-                {"user_email": ""},
-            ]
+            user_or_conds = []
             if user_email:
                 user_or_conds.extend([
                     {"user_email": user_email},
@@ -1523,8 +1534,13 @@ def scan_history(
                 ])
             if user_id:
                 user_or_conds.append({"user_id": user_id})
+            if is_admin:
+                user_or_conds.extend([
+                    {"user_email": "admin@appshield.ai"},
+                    {"scanned_by": "admin@appshield.ai"},
+                ])
 
-            mongo_query = {"$or": user_or_conds}
+            mongo_query = {"$or": user_or_conds} if user_or_conds else {"user_email": user_email}
 
         docs = list(scans_collection.find(mongo_query, {"_id": 0}).sort("_id", -1).limit(limit))
         for d in docs:
@@ -1532,16 +1548,12 @@ def scan_history(
             if sid and sid not in scans_map:
                 scans_map[sid] = d
     except Exception as e:
-        logger.debug(f"MongoDB history lookup skipped or failed: {e}")
-
-    # Fallback: if user-scoped lookup is empty, always show recent scans so user never sees empty board
-    if not scans_map and _RECENT_SCANS:
-        for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
-            scans_map[scan_id] = sc
+        logger.debug(f"MongoDB history lookup error: {e}")
 
     scans_list = list(scans_map.values())[:limit]
     return {
         "scans": scans_list,
+        "total": len(scans_list),
         "active_user": primary_identity,
         "is_admin": is_admin,
     }

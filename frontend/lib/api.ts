@@ -124,64 +124,75 @@ function getAdminRole() {
   return "User";
 }
 
-export const STORAGE_SCANS_KEY = "appshield_scans_history";
+export function getCurrentScopedEmail(): string {
+  if (typeof window === "undefined") return "guest@appshield.ai";
+  const email = (getAdminEmail() || "").trim().toLowerCase();
+  return email || "guest@appshield.ai";
+}
 
-export function getStoredScans(): ScanResult[] {
+export function getUserStorageKey(userEmail?: string): string {
+  const email = (userEmail || getCurrentScopedEmail()).trim().toLowerCase();
+  return `appshield_scans_${email || "guest"}`;
+}
+
+export function getStoredScans(targetUserEmail?: string): ScanResult[] {
   if (typeof window === "undefined") return [];
   const scansMap = new Map<string, ScanResult>();
+  const activeEmail = (targetUserEmail || getCurrentScopedEmail()).trim().toLowerCase();
+  const isAdmin = getAdminRole() === "Administrator";
+  const isAllScope = targetUserEmail === "all" && isAdmin;
 
-  // 1. From localStorage persistent history array
-  try {
-    const raw = window.localStorage.getItem(STORAGE_SCANS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && item.scan_id) {
-            scansMap.set(item.scan_id, item);
+  if (isAllScope) {
+    // Admin viewing all organization records
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && (k.startsWith("appshield_scans_") || k === "appshield_scans_history")) {
+          const raw = window.localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              for (const item of parsed) {
+                if (item && item.scan_id) {
+                  scansMap.set(item.scan_id, item);
+                }
+              }
+            }
           }
         }
       }
-    }
-  } catch {}
-
-  // 2. From localStorage last scan
-  try {
-    const raw = window.localStorage.getItem("appshield_last_scan");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
-        scansMap.set(parsed.scan_id, parsed);
-      }
-    }
-  } catch {}
-
-  // 3. From sessionStorage last scan
-  try {
-    const raw = window.sessionStorage.getItem("appshield_last_scan");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
-        scansMap.set(parsed.scan_id, parsed);
-      }
-    }
-  } catch {}
-
-  // 4. From individual sessionStorage scan caches (appshield_scan_*)
-  try {
-    for (let i = 0; i < window.sessionStorage.length; i++) {
-      const key = window.sessionStorage.key(i);
-      if (key && key.startsWith("appshield_scan_")) {
-        const itemRaw = window.sessionStorage.getItem(key);
-        if (itemRaw) {
-          const item = JSON.parse(itemRaw);
-          if (item && item.scan_id && !scansMap.has(item.scan_id)) {
-            scansMap.set(item.scan_id, item);
+    } catch {}
+  } else {
+    // Strictly load ONLY this user's storage bucket
+    const key = getUserStorageKey(activeEmail);
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item && item.scan_id) {
+              const scanOwner = (item.user_email || item.scanned_by || "").trim().toLowerCase();
+              if (!scanOwner || scanOwner === activeEmail) {
+                scansMap.set(item.scan_id, item);
+              }
+            }
           }
         }
       }
-    }
-  } catch {}
+    } catch {}
+
+    // Check user-scoped session cache
+    try {
+      const raw = window.sessionStorage.getItem(`appshield_last_scan_${activeEmail}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
+          scansMap.set(parsed.scan_id, parsed);
+        }
+      }
+    } catch {}
+  }
 
   const allScans = Array.from(scansMap.values());
   allScans.sort((a, b) => {
@@ -193,103 +204,105 @@ export function getStoredScans(): ScanResult[] {
   return allScans;
 }
 
-export function persistScanResult(scan: ScanResult) {
+export function persistScanResult(scan: ScanResult, explicitEmail?: string) {
   if (typeof window === "undefined" || !scan || !scan.scan_id) return;
+  const owner = (explicitEmail || scan.user_email || scan.scanned_by || getCurrentScopedEmail()).trim().toLowerCase();
+  scan.user_email = owner;
+  scan.scanned_by = owner;
+
   try {
-    // Session storage cache
+    // 1. Session storage user-specific keys
     window.sessionStorage.setItem("appshield_last_scan", JSON.stringify(scan));
+    window.sessionStorage.setItem(`appshield_last_scan_${owner}`, JSON.stringify(scan));
     window.sessionStorage.setItem(`appshield_scan_${scan.scan_id}`, JSON.stringify(scan));
-    if (scan.user_email) {
-      window.sessionStorage.setItem(`appshield_last_scan_${scan.user_email.toLowerCase()}`, JSON.stringify(scan));
-    }
 
-    // Local storage last scan
-    window.localStorage.setItem("appshield_last_scan", JSON.stringify(scan));
+    // 2. Local storage user-scoped bucket
+    const key = getUserStorageKey(owner);
+    let existing: ScanResult[] = [];
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) existing = parsed;
+      }
+    } catch {}
 
-    // Persistent localStorage history collection
-    const existing = getStoredScans();
     const filtered = existing.filter((s) => s.scan_id !== scan.scan_id);
-    const updated = [scan, ...filtered].slice(0, 150);
-    window.localStorage.setItem(STORAGE_SCANS_KEY, JSON.stringify(updated));
+    const updated = [scan, ...filtered].slice(0, 100);
+    window.localStorage.setItem(key, JSON.stringify(updated));
 
-    // Notify mounted components across tabs and routes
+    // Notify mounted components
     window.dispatchEvent(new Event("appshield_scans_updated"));
   } catch {}
 }
 
-export function persistScansList(scans: ScanResult[]) {
+export function persistScansList(scans: ScanResult[], targetEmail?: string) {
   if (typeof window === "undefined" || !Array.isArray(scans) || scans.length === 0) return;
+  const fallbackEmail = (targetEmail || getCurrentScopedEmail()).trim().toLowerCase();
+
   try {
-    const existing = getStoredScans();
-    const map = new Map<string, ScanResult>();
-
-    // New scans take priority
+    // Group scans by owner
+    const byOwner: Record<string, ScanResult[]> = {};
     for (const s of scans) {
-      if (s && s.scan_id) map.set(s.scan_id, s);
+      if (!s || !s.scan_id) continue;
+      const owner = (s.user_email || s.scanned_by || fallbackEmail).trim().toLowerCase();
+      if (!byOwner[owner]) byOwner[owner] = [];
+      byOwner[owner].push(s);
     }
-    // Retain existing records not in the update
-    for (const s of existing) {
-      if (s && s.scan_id && !map.has(s.scan_id)) {
-        map.set(s.scan_id, s);
+
+    for (const [owner, ownerScans] of Object.entries(byOwner)) {
+      const key = getUserStorageKey(owner);
+      let existing: ScanResult[] = [];
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) existing = parsed;
+        }
+      } catch {}
+
+      const map = new Map<string, ScanResult>();
+      for (const s of ownerScans) map.set(s.scan_id, s);
+      for (const s of existing) {
+        if (!map.has(s.scan_id)) map.set(s.scan_id, s);
       }
+
+      const merged = Array.from(map.values())
+        .sort((a, b) => {
+          const ta = a.scanned_at ? new Date(a.scanned_at).getTime() : 0;
+          const tb = b.scanned_at ? new Date(b.scanned_at).getTime() : 0;
+          return tb - ta;
+        })
+        .slice(0, 100);
+
+      window.localStorage.setItem(key, JSON.stringify(merged));
     }
-
-    const merged = Array.from(map.values())
-      .sort((a, b) => {
-        const ta = a.scanned_at ? new Date(a.scanned_at).getTime() : 0;
-        const tb = b.scanned_at ? new Date(b.scanned_at).getTime() : 0;
-        return tb - ta;
-      })
-      .slice(0, 150);
-
-    window.localStorage.setItem(STORAGE_SCANS_KEY, JSON.stringify(merged));
   } catch {}
 }
 
-export function removeStoredScan(scanId: string) {
+export function removeStoredScan(scanId: string, targetEmail?: string) {
   if (typeof window === "undefined" || !scanId) return;
+  const activeEmail = (targetEmail || getCurrentScopedEmail()).trim().toLowerCase();
+
   try {
-    const lastSession = window.sessionStorage.getItem("appshield_last_scan");
-    if (lastSession) {
-      try {
-        if (JSON.parse(lastSession)?.scan_id === scanId) {
-          window.sessionStorage.removeItem("appshield_last_scan");
-        }
-      } catch {}
-    }
     window.sessionStorage.removeItem(`appshield_scan_${scanId}`);
-
-    const lastLocal = window.localStorage.getItem("appshield_last_scan");
-    if (lastLocal) {
-      try {
-        if (JSON.parse(lastLocal)?.scan_id === scanId) {
-          window.localStorage.removeItem("appshield_last_scan");
-        }
-      } catch {}
-    }
-
-    const existing = getStoredScans();
+    const key = getUserStorageKey(activeEmail);
+    const existing = getStoredScans(activeEmail);
     const remaining = existing.filter((s) => s.scan_id !== scanId);
-    window.localStorage.setItem(STORAGE_SCANS_KEY, JSON.stringify(remaining));
+    window.localStorage.setItem(key, JSON.stringify(remaining));
 
     window.dispatchEvent(new Event("appshield_scans_updated"));
   } catch {}
 }
 
-export function clearUserSessionScans() {
+export function clearUserSessionScans(targetEmail?: string) {
   if (typeof window === "undefined") return;
+  const activeEmail = (targetEmail || getCurrentScopedEmail()).trim().toLowerCase();
   try {
-    const toRemove: string[] = [];
-    for (let i = 0; i < window.sessionStorage.length; i++) {
-      const k = window.sessionStorage.key(i);
-      if (k && (k.startsWith("appshield_scan_") || k.startsWith("appshield_last_scan"))) {
-        toRemove.push(k);
-      }
-    }
-    toRemove.forEach((k) => window.sessionStorage.removeItem(k));
+    const key = getUserStorageKey(activeEmail);
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(`appshield_last_scan_${activeEmail}`);
     window.sessionStorage.removeItem("appshield_last_scan");
-    window.localStorage.removeItem("appshield_last_scan");
-    window.localStorage.removeItem(STORAGE_SCANS_KEY);
     window.dispatchEvent(new Event("appshield_scans_updated"));
   } catch {}
 }
@@ -698,35 +711,36 @@ export const api = {
     return res;
   },
 
-  scanHistory: async (limit = 100, allUsers = true, forceFresh = false) => {
+  scanHistory: async (limit = 100, allUsers = false, forceFresh = false) => {
+    const currentEmail = getCurrentScopedEmail();
+    const isAdmin = getAdminRole() === "Administrator";
+    const canRequestAll = isAdmin && allUsers;
+
     try {
       const res = await cachedRequest(
-        `scanHistory:${limit}:${allUsers}`,
-        () => request(`/api/scan/history?limit=${limit}${allUsers ? "&all_users=true" : ""}`),
-        15000,
+        `scanHistory:${currentEmail}:${limit}:${canRequestAll}`,
+        () => request(`/api/scan/history?limit=${limit}${canRequestAll ? "&all_users=true" : ""}`),
+        10000,
         forceFresh
       );
-      if (res && Array.isArray(res.scans) && res.scans.length > 0) {
-        persistScansList(res.scans);
+      if (res && Array.isArray(res.scans)) {
+        persistScansList(res.scans, currentEmail);
         return res;
       }
-      const fallbackScans = getStoredScans();
-      if (fallbackScans.length > 0) {
-        return {
-          scans: fallbackScans.slice(0, limit),
-          total: fallbackScans.length,
-          active_user: res?.active_user || "operator",
-          is_admin: true,
-        };
-      }
-      return res || { scans: [], total: 0 };
-    } catch {
-      const fallbackScans = getStoredScans();
+      const fallbackScans = getStoredScans(canRequestAll ? "all" : currentEmail);
       return {
         scans: fallbackScans.slice(0, limit),
         total: fallbackScans.length,
-        active_user: "operator",
-        is_admin: true,
+        active_user: currentEmail,
+        is_admin: isAdmin,
+      };
+    } catch {
+      const fallbackScans = getStoredScans(canRequestAll ? "all" : currentEmail);
+      return {
+        scans: fallbackScans.slice(0, limit),
+        total: fallbackScans.length,
+        active_user: currentEmail,
+        is_admin: isAdmin,
       };
     }
   },

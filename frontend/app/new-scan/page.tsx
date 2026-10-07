@@ -300,7 +300,7 @@ export default function NewScanPage() {
           result.user_email = currentUserEmail;
           result.scanned_by = currentUserEmail;
         }
-        persistScanResult(result);
+        persistScanResult(result, currentUserEmail);
       }
 
       if (result?.scan_id) {

@@ -171,6 +171,7 @@ function exportToCsv(scans: ScanResult[]) {
 }
 
 // Persistent module-level cache across route transitions
+let lastScansHistoryUserEmail: string | null = null;
 let lastScansHistoryData: ScanResult[] = [];
 let lastMyScansCount: number = 0;
 let lastTotalOrgScansCount: number = 0;
@@ -223,8 +224,10 @@ export default function ScanHistoryPage() {
   const [totalOrgScansCount, setTotalOrgScansCountState] = useState<number>(lastTotalOrgScansCount);
 
   const [scans, setScansState] = useState<ScanResult[]>(() => {
-    if (lastScansHistoryData.length > 0) return lastScansHistoryData;
-    return getStoredScans();
+    if (lastScansHistoryUserEmail === currentUserEmail && lastScansHistoryData.length > 0) {
+      return lastScansHistoryData;
+    }
+    return getStoredScans(currentUserEmail);
   });
   const [searchTerm, setSearchTerm] = useState("");
   const [riskFilter, setRiskFilter] = useState("all");
@@ -310,39 +313,56 @@ export default function ScanHistoryPage() {
   // Load scans from persistent client cache and backend
   useEffect(() => {
     const loadScans = async () => {
+      const activeEmail = currentUserEmail;
+      if (lastScansHistoryUserEmail !== null && lastScansHistoryUserEmail !== activeEmail) {
+        lastScansHistoryData = [];
+      }
+      lastScansHistoryUserEmail = activeEmail;
+
+      const isViewingAll = isAdmin && viewScope === "all";
+
       try {
-        const r = await api.scanHistory(100, true);
+        const r = await api.scanHistory(100, isViewingAll);
         const fetchedScans: ScanResult[] = r?.scans ?? [];
-        const totalCount = fetchedScans.length;
-        setTotalOrgScansCount(totalCount);
+
+        // If admin and viewing "my", asynchronously query org count for badge
+        if (isAdmin && !isViewingAll) {
+          api.scanHistory(100, true).then((allR) => {
+            if (allR && Array.isArray(allR.scans)) {
+              setTotalOrgScansCount(allR.scans.length);
+            }
+          }).catch(() => {});
+        } else {
+          setTotalOrgScansCount(fetchedScans.length);
+        }
 
         const myScans = fetchedScans.filter((s) => {
           const scanOwner = (s.user_email || s.scanned_by || "").toLowerCase();
-          return !currentUserEmail || scanOwner === currentUserEmail || scanOwner === "guest@appshield.ai" || !scanOwner;
+          if (!activeEmail) return !scanOwner || scanOwner === "guest@appshield.ai";
+          return scanOwner === activeEmail;
         });
         setMyScansCount(myScans.length);
 
-        const targetList = viewScope === "all" ? fetchedScans : (myScans.length > 0 ? myScans : fetchedScans);
-        const stored = getStoredScans();
+        const targetList = isViewingAll ? fetchedScans : myScans;
+        const stored = getStoredScans(isViewingAll ? "all" : activeEmail);
         const combined = [...targetList];
         const seen = new Set(combined.map((s) => s.scan_id));
 
         for (const s of stored) {
           if (!seen.has(s.scan_id)) {
-            seen.add(s.scan_id);
-            combined.push(s);
+            const scanOwner = (s.user_email || s.scanned_by || "").toLowerCase();
+            if (isViewingAll || scanOwner === activeEmail || (!activeEmail && (!scanOwner || scanOwner === "guest@appshield.ai"))) {
+              seen.add(s.scan_id);
+              combined.push(s);
+            }
           }
         }
 
-        if (combined.length > 0) {
-          setScans(combined);
-          persistScansList(combined);
-        }
+        setScans(combined);
+        persistScansList(combined, activeEmail);
       } catch {
-        const fallback = getStoredScans();
-        if (fallback.length > 0) {
-          setScans(fallback);
-        }
+        const fallback = getStoredScans(isViewingAll ? "all" : activeEmail);
+        setScans(fallback);
       }
     };
 
@@ -351,7 +371,11 @@ export default function ScanHistoryPage() {
       loadScans();
     };
     window.addEventListener("appshield_scans_updated", handleUpdated);
-    return () => window.removeEventListener("appshield_scans_updated", handleUpdated);
+    window.addEventListener("appshield_user_changed", handleUpdated);
+    return () => {
+      window.removeEventListener("appshield_scans_updated", handleUpdated);
+      window.removeEventListener("appshield_user_changed", handleUpdated);
+    };
   }, [viewScope, currentUsername, currentUserEmail, isAdmin]);
 
   // Close context menu on outside click

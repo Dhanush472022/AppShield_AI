@@ -632,6 +632,7 @@ interface ChatMessage {
 }
 
 // Persistent module-level cache across route transitions
+let lastDashboardUserEmail: string | null = null;
 let lastDashboardScans: Record<string, ScanResult> = {};
 let lastDashboardOpenTabIds: string[] = [];
 let lastDashboardActiveScanId: string | null = null;
@@ -645,26 +646,11 @@ function DashboardContent() {
   const pkgParam = searchParams.get("pkg");
 
   // Dynamic Scan State initialized from memory cache or persistent local storage
-  const [scans, setScansState] = useState<Record<string, ScanResult>>(() => {
-    if (Object.keys(lastDashboardScans).length > 0) return lastDashboardScans;
-    const initialMap: Record<string, ScanResult> = {};
-    const stored = getStoredScans();
-    for (const s of stored) {
-      if (s.scan_id) initialMap[s.scan_id] = s;
-    }
-    return initialMap;
-  });
-  const [openTabIds, setOpenTabIdsState] = useState<string[]>(() => {
-    if (lastDashboardOpenTabIds.length > 0) return lastDashboardOpenTabIds;
-    return getStoredScans().map((s) => s.scan_id);
-  });
-  const [activeScanId, setActiveScanIdState] = useState<string | null>(() => {
-    if (lastDashboardActiveScanId) return lastDashboardActiveScanId;
-    const stored = getStoredScans();
-    return stored.length > 0 ? stored[0].scan_id : null;
-  });
+  const [scans, setScansState] = useState<Record<string, ScanResult>>(lastDashboardScans);
+  const [openTabIds, setOpenTabIdsState] = useState<string[]>(lastDashboardOpenTabIds);
+  const [activeScanId, setActiveScanIdState] = useState<string | null>(lastDashboardActiveScanId);
   const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(() => {
-    return Object.keys(lastDashboardScans).length === 0 && getStoredScans().length === 0;
+    return Object.keys(lastDashboardScans).length === 0;
   });
 
   const setScans = (val: Record<string, ScanResult> | ((prev: Record<string, ScanResult>) => Record<string, ScanResult>)) => {
@@ -803,19 +789,20 @@ function DashboardContent() {
     return getEmailInitials(adminEmail, adminName);
   }, [adminName, adminEmail]);
 
-  // Persistent Copilot Chat History
-  const CHAT_STORAGE_KEY = "appshield_copilot_chat_history";
+  // Persistent Copilot Chat History scoped strictly per user account
+  const activeUserKey = (adminEmail || "guest").trim().toLowerCase();
+  const chatStorageKey = `appshield_copilot_chat_${activeUserKey}`;
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [copilotInput, setCopilotInput] = useState<string>("");
   const [isCopilotTyping, setIsCopilotTyping] = useState<boolean>(false);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const previousScanIdRef = useRef<string | null>(null);
 
-  // Client mount
+  // Client mount & user switch: strictly load chat for current account
   useEffect(() => {
     if (typeof window !== "undefined") {
       try {
-        const saved = localStorage.getItem(CHAT_STORAGE_KEY);
+        const saved = localStorage.getItem(chatStorageKey);
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -833,16 +820,16 @@ function DashboardContent() {
       } catch {}
       handleClearChat();
     }
-  }, []);
+  }, [chatStorageKey]);
 
-  // Save chat history
+  // Save chat history strictly to this user's storage bucket
   useEffect(() => {
     if (typeof window !== "undefined" && chatMessages.length > 0) {
       try {
-        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages));
+        localStorage.setItem(chatStorageKey, JSON.stringify(chatMessages));
       } catch {}
     }
-  }, [chatMessages]);
+  }, [chatMessages, chatStorageKey]);
 
   // Scroll to bottom on new messages
   useEffect(() => {
@@ -852,11 +839,22 @@ function DashboardContent() {
   // Load Scan Data from persistent client storage and backend
   useEffect(() => {
     const initScans = async () => {
+      const activeEmail = (profile?.email || api.adminEmail() || "").trim().toLowerCase();
+      const isAdmin = profile?.role === "admin" || profile?.role === "super_admin" || api.adminRole() === "Administrator";
+
+      // If user switched accounts, clear the previous user's in-memory tabs
+      if (lastDashboardUserEmail !== null && lastDashboardUserEmail !== activeEmail) {
+        lastDashboardScans = {};
+        lastDashboardOpenTabIds = [];
+        lastDashboardActiveScanId = null;
+      }
+      lastDashboardUserEmail = activeEmail;
+
       const loaded: Record<string, ScanResult> = { ...lastDashboardScans };
       const tabOrder: string[] = [...lastDashboardOpenTabIds];
 
-      // 1. Load from persistent local storage
-      const stored = getStoredScans();
+      // 1. Load from persistent local storage for this user ONLY
+      const stored = getStoredScans(activeEmail);
       for (const s of stored) {
         if (s.scan_id && !loaded[s.scan_id]) {
           loaded[s.scan_id] = s;
@@ -866,9 +864,9 @@ function DashboardContent() {
         }
       }
 
-      // 2. Fetch all scans from backend
+      // 2. Fetch user's own scans from backend (allUsers = false)
       try {
-        const historyRes = await api.scanHistory(50, true);
+        const historyRes = await api.scanHistory(50, false);
         if (historyRes && Array.isArray(historyRes.scans)) {
           for (const s of historyRes.scans) {
             if (s.scan_id) {
@@ -887,25 +885,28 @@ function DashboardContent() {
           try {
             const fetchTarget = await api.getScan(scanIdParam);
             if (fetchTarget && fetchTarget.scan_id) {
-              loaded[fetchTarget.scan_id] = fetchTarget;
-              if (!tabOrder.includes(fetchTarget.scan_id)) {
-                tabOrder.unshift(fetchTarget.scan_id);
+              const scanOwner = (fetchTarget.user_email || fetchTarget.scanned_by || "").toLowerCase();
+              if (isAdmin || !scanOwner || scanOwner === activeEmail) {
+                loaded[fetchTarget.scan_id] = fetchTarget;
+                if (!tabOrder.includes(fetchTarget.scan_id)) {
+                  tabOrder.unshift(fetchTarget.scan_id);
+                }
               }
             }
           } catch {}
         }
       }
 
-      if (Object.keys(loaded).length > 0) {
-        setScans(loaded);
-        setOpenTabIds(tabOrder);
-        persistScansList(Object.values(loaded));
+      setScans(loaded);
+      setOpenTabIds(tabOrder);
+      persistScansList(Object.values(loaded), activeEmail);
 
-        if (scanIdParam && loaded[scanIdParam]) {
-          setActiveScanId(scanIdParam);
-        } else if (!lastDashboardActiveScanId && tabOrder.length > 0) {
-          setActiveScanId(tabOrder[0]);
-        }
+      if (scanIdParam && loaded[scanIdParam]) {
+        setActiveScanId(scanIdParam);
+      } else if (tabOrder.length > 0) {
+        setActiveScanId(tabOrder[0]);
+      } else {
+        setActiveScanId(null);
       }
 
       setIsLoadingInitial(false);
@@ -1337,7 +1338,7 @@ function DashboardContent() {
     setChatMessages([defaultMsg]);
     if (typeof window !== "undefined") {
       try {
-        localStorage.removeItem(CHAT_STORAGE_KEY);
+        localStorage.removeItem(chatStorageKey);
       } catch {}
     }
   };
