@@ -4,12 +4,12 @@ import { useRouter } from "next/navigation";
 import {
   History, Download, Search, CheckCircle2,
   FileText, BarChart2, ShieldAlert, Shield, ShieldCheck,
-  Play, UploadCloud, Box, Hash, Trash2
+  Play, UploadCloud, Box, Hash, Trash2, RotateCw
 } from "lucide-react";
 import { Link as LinkIcon } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api, getStoredScans, persistScansList, removeStoredScan } from "@/lib/api";
+import { api, getCurrentScopedEmail, getStoredScans, persistScansList, removeStoredScan } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import clsx from "clsx";
 
@@ -212,7 +212,7 @@ export default function ScanHistoryPage() {
   }, []);
 
   const currentUsername = profile?.username || api.adminUsername() || "";
-  const currentUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();
+  const currentUserEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).toLowerCase();
   const currentUserRole =
     profile?.role === "super_admin" || profile?.role === "admin"
       ? "Administrator"
@@ -262,6 +262,7 @@ export default function ScanHistoryPage() {
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [itemToDelete, setItemToDelete] = useState<{ id: string; name: string } | null>(null);
   const [showBatchConfirm, setShowBatchConfirm] = useState<boolean>(false);
+  const [rescanningId, setRescanningId] = useState<string | null>(null);
 
   // Auto-dismiss delete notice
   useEffect(() => {
@@ -270,6 +271,31 @@ export default function ScanHistoryPage() {
       return () => clearTimeout(timer);
     }
   }, [deleteNotice]);
+
+  const executeRescanSingle = async (scanId: string, appName: string, scanObj: ScanResult) => {
+    setRescanningId(scanId);
+    try {
+      const rescanned = await api.rescan(scanId, scanObj.model_used, scanObj);
+      if (rescanned && rescanned.scan_id) {
+        const activeEmail = currentUserEmail;
+        if (!rescanned.user_email && activeEmail) {
+          rescanned.user_email = activeEmail;
+          rescanned.scanned_by = activeEmail;
+        }
+        setScans((prev) => {
+          const filtered = prev.filter((s) => s.scan_id !== scanId);
+          return [rescanned, ...filtered];
+        });
+        setDeleteNotice(
+          `Successfully re-scanned "${appName}". Risk score: ${rescanned.overall_risk_score}/100 (${rescanned.prediction}).`
+        );
+      }
+    } catch (err: any) {
+      alert(`Re-scan failed: ${err.message || "Threat engine error"}`);
+    } finally {
+      setRescanningId(null);
+    }
+  };
 
   const executeDeleteSingle = async (scanId: string, appName: string) => {
     setIsDeleting(true);
@@ -900,6 +926,15 @@ export default function ScanHistoryPage() {
                                 className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                               >
                                 <FileText size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => executeRescanSingle(s.scan_id, s.app_name || s.package_name, s)}
+                                disabled={rescanningId === s.scan_id}
+                                title="Re-scan Application (Fresh Pipeline Analysis)"
+                                className="p-1 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCw size={14} className={rescanningId === s.scan_id ? "animate-spin text-emerald-600" : ""} />
                               </button>
                               <button
                                 type="button"

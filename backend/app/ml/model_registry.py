@@ -85,15 +85,35 @@ def predict(feature_dict: Dict[str, float], model_name: Optional[str] = None) ->
     """
     vector = pd.DataFrame([[feature_dict[k] for k in FEATURE_ORDER]], columns=FEATURE_ORDER)
 
-    clean_model = str(model_name).lower().strip() if (isinstance(model_name, str) and model_name.strip()) else None
-    if clean_model and clean_model not in ("ensemble", "all", "auto", "none", "null"):
-        # Specific model requested (Research Mode)
-        model = load_model(clean_model)
-        proba = model.predict_proba(vector)[0]
-        used_model_name = clean_model
-        model_contributions = None
-        weights = {}
+    raw_model = str(model_name).lower().strip() if (isinstance(model_name, str) and model_name.strip()) else ""
+    clean_model: Optional[str] = None
+    if not raw_model or raw_model in ("ensemble", "all", "auto", "none", "null") or "ensemble" in raw_model:
+        clean_model = None
+    elif "lightgbm" in raw_model or "lgbm" in raw_model:
+        clean_model = "lightgbm"
+    elif "catboost" in raw_model:
+        clean_model = "catboost"
+    elif "random" in raw_model or "rf" in raw_model:
+        clean_model = "random_forest"
+    elif "xgboost" in raw_model or "xgb" in raw_model:
+        clean_model = "xgboost"
+    elif raw_model in available_models():
+        clean_model = raw_model
     else:
+        clean_model = None
+
+    if clean_model:
+        try:
+            # Specific model requested (Research Mode)
+            model = load_model(clean_model)
+            proba = model.predict_proba(vector)[0]
+            used_model_name = clean_model
+            model_contributions = None
+            weights = {}
+        except Exception:
+            clean_model = None
+
+    if not clean_model:
         # Production Multi-Model Soft Voting Ensemble (Accuracy-Weighted + Consensus Calibration)
         # Weights dynamically tuned to benchmark precision & accuracy
         bench = get_benchmark_results()

@@ -173,7 +173,7 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
           for (const item of parsed) {
             if (item && item.scan_id) {
               const scanOwner = (item.user_email || item.scanned_by || "").trim().toLowerCase();
-              if (!scanOwner || scanOwner === activeEmail) {
+              if (!scanOwner || scanOwner === activeEmail || (!activeEmail && scanOwner.includes("guest")) || (activeEmail.includes("guest") && scanOwner.includes("guest"))) {
                 scansMap.set(item.scan_id, item);
               }
             }
@@ -182,13 +182,16 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
       }
     } catch {}
 
-    // Check user-scoped session cache
+    // Check user-scoped and global session cache
     try {
-      const raw = window.sessionStorage.getItem(`appshield_last_scan_${activeEmail}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
-          scansMap.set(parsed.scan_id, parsed);
+      const sessionKeys = [`appshield_last_scan_${activeEmail}`, "appshield_last_scan"];
+      for (const sk of sessionKeys) {
+        const raw = window.sessionStorage.getItem(sk);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
+            scansMap.set(parsed.scan_id, parsed);
+          }
         }
       }
     } catch {}
@@ -649,7 +652,9 @@ export const api = {
     if (enabledModules) form.append("enabled_modules", enabledModules);
     const res = await request("/api/scan/play-url", { method: "POST", body: form });
     invalidateApiCache("scanHistory");
-    if (typeof window !== "undefined") {
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return res;
@@ -662,7 +667,9 @@ export const api = {
     if (enabledModules) form.append("enabled_modules", enabledModules);
     const res = await request("/api/scan/package-name", { method: "POST", body: form });
     invalidateApiCache("scanHistory");
-    if (typeof window !== "undefined") {
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return res;
@@ -676,7 +683,9 @@ export const api = {
     if (enabledModules) form.append("enabled_modules", enabledModules);
     const res = await request("/api/scan/apk-url", { method: "POST", body: form }, 600000);
     invalidateApiCache("scanHistory");
-    if (typeof window !== "undefined") {
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return res;
@@ -692,7 +701,9 @@ export const api = {
     if (enabledModules) form.append("enabled_modules", enabledModules);
     const res = await request("/api/scan/apk-upload", { method: "POST", body: form }, 600000);
     invalidateApiCache("scanHistory");
-    if (typeof window !== "undefined") {
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return res;
@@ -705,7 +716,31 @@ export const api = {
     if (enabledModules) form.append("enabled_modules", enabledModules);
     const res = await request("/api/scan/hash", { method: "POST", body: form });
     invalidateApiCache("scanHistory");
-    if (typeof window !== "undefined") {
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("appshield_scans_updated"));
+    }
+    return res;
+  },
+
+  rescan: async (scanId: string, modelName?: string, fallbackData?: any, enabledModules?: string) => {
+    const form = new FormData();
+    if (modelName) form.append("model_name", modelName);
+    if (enabledModules) form.append("enabled_modules", enabledModules);
+    if (fallbackData) {
+      try {
+        form.append("fallback_payload", JSON.stringify(fallbackData));
+      } catch {}
+    }
+    const res = await request(`/api/scan/rescan/${encodeURIComponent(scanId)}`, {
+      method: "POST",
+      body: form,
+    }, 600000);
+    invalidateApiCache("scanHistory");
+    if (res && res.scan_id) {
+      persistScanResult(res);
+    } else if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return res;
@@ -745,6 +780,18 @@ export const api = {
     }
   },
   getScan: async (scanId: string) => {
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.sessionStorage.getItem(`appshield_scan_${scanId}`)
+          || window.sessionStorage.getItem("appshield_last_scan");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.scan_id === scanId) {
+            return parsed;
+          }
+        }
+      } catch {}
+    }
     try {
       const scan = await request(`/api/scan/${scanId}`);
       if (scan && scan.scan_id) {

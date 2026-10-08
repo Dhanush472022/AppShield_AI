@@ -559,6 +559,8 @@ def run_pipeline(
     }
     """
     model_name = str(model_name).strip() if (isinstance(model_name, str) and model_name.strip() and model_name.lower() not in ("none", "null", "auto", "all")) else None
+    if model_name and "ensemble" in model_name.lower():
+        model_name = None
     start_time = time.time()
 
     # Parse enabled modules scope
@@ -1300,6 +1302,130 @@ def scan_package_name(
         "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
     }
     return run_pipeline(collected, model_name, enabled_modules, current_user)
+
+
+@router.post("/rescan/{scan_id}")
+async def rescan_scan_dossier(
+    scan_id: str,
+    model_name: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
+    fallback_payload: Optional[str] = Form(None),
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    """
+    Re-scan an existing application dossier.
+    1. Looks up the scan dossier by scan_id from in-memory cache, disk fallback, MongoDB, or client payload.
+    2. If direct APK URL exists, attempts fresh APK download & extraction.
+    3. If Play Store package exists, attempts fresh Play Store scrape.
+    4. If scraping fails or app was an APK upload/sideloaded APK, seamlessly reconstructs forensic data
+       from existing dossier and re-runs the full ML classification pipeline and SHAP explainability.
+    5. Returns the fresh scan report with an updated scan_id and persists to database.
+    """
+    existing = get_scan_by_id(scan_id)
+    if not existing and fallback_payload:
+        try:
+            existing = json.loads(fallback_payload)
+        except Exception:
+            pass
+
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Scan record '{scan_id}' not found for rescan.")
+
+    target_model = model_name or existing.get("model_used")
+    input_type = existing.get("input_type") or "package_name"
+    pkg = existing.get("package_name")
+    download_url = existing.get("download_url") or existing.get("metadata", {}).get("download_url")
+    play_url = existing.get("metadata", {}).get("play_url") or (f"https://play.google.com/store/apps/details?id={pkg}" if pkg else None)
+
+    # 1. Attempt fresh direct APK download if applicable
+    if input_type == "apk_url" and download_url:
+        try:
+            apk_path = download_apk(download_url)
+            try:
+                apk_sha256 = sha256_of_file(apk_path)
+                manifest_data = parse_apk_with_androguard(apk_path)
+                icon_bytes = manifest_data.get("icon_bytes")
+                collected = {
+                    "input_type": "apk_url",
+                    "package_name": manifest_data.get("package_name") or pkg,
+                    "app_name": manifest_data.get("app_name") or existing.get("app_name"),
+                    "permissions": manifest_data.get("permissions", []),
+                    "reviews": [],
+                    "developer_info": existing.get("developer_info") or ({"name": existing.get("developer")} if existing.get("developer") else {}),
+                    "category": existing.get("category", "Sideloaded / Unofficial APK"),
+                    "metadata": {
+                        "min_sdk": manifest_data.get("min_sdk"),
+                        "target_sdk": manifest_data.get("target_sdk"),
+                        "download_url": download_url,
+                    },
+                    "manifest_data": manifest_data,
+                    "cert_info": manifest_data.get("cert_info", {}),
+                    "icon_bytes": icon_bytes,
+                    "app_icon": _image_data_url(icon_bytes) or existing.get("app_icon"),
+                    "apk_sha256": apk_sha256,
+                }
+                return run_pipeline(collected, target_model, enabled_modules, current_user)
+            finally:
+                cleanup(apk_path)
+        except Exception as exc:
+            logger.warning(f"Rescan direct APK download failed ({exc}), falling back to cached telemetry.")
+
+    # 2. Attempt fresh Play Store metadata fetch if applicable
+    if (input_type in ("play_url", "package_name") or play_url) and pkg:
+        try:
+            scraped = fetch_play_store_metadata(play_url)
+            metadata = scraped.get("metadata", {})
+            collected = {
+                "input_type": input_type,
+                "package_name": scraped.get("package_name") or pkg,
+                "app_name": scraped.get("app_name") or existing.get("app_name"),
+                "permissions": scraped.get("permissions", []) or existing.get("permissions", []),
+                "reviews": scraped.get("reviews", []),
+                "developer_info": scraped.get("developer", {}) or existing.get("developer_info", {}),
+                "category": metadata.get("category", existing.get("category", "Unknown")),
+                "metadata": metadata,
+                "app_icon": scraped.get("icon_url") or existing.get("app_icon"),
+                "screenshots": scraped.get("screenshots", []) or existing.get("screenshots", []),
+                "icon_bytes": scraped.get("icon_bytes"),
+                "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
+                "manifest_data": existing.get("manifest_data") or {},
+                "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
+                "apk_sha256": existing.get("apk_sha256"),
+            }
+            return run_pipeline(collected, target_model, enabled_modules, current_user)
+        except Exception as exc:
+            logger.warning(f"Rescan Play Store scrape failed ({exc}), falling back to cached forensic telemetry.")
+
+    # 3. Robust forensic fallback (works for off-store, APK upload, demo baselines, or offline network)
+    collected = {
+        "input_type": input_type,
+        "package_name": existing.get("package_name") or "unknown.app",
+        "app_name": existing.get("app_name") or existing.get("package_name") or "Application",
+        "permissions": existing.get("permissions") or existing.get("metadata", {}).get("permissions") or [],
+        "reviews": existing.get("reviews") or [],
+        "developer_info": existing.get("developer_info") or ({"name": existing.get("developer")} if existing.get("developer") else {}),
+        "category": existing.get("category", "Application"),
+        "metadata": existing.get("metadata") or {
+            "installs": existing.get("downloads"),
+            "rating": existing.get("rating"),
+            "version": existing.get("version"),
+            "download_url": download_url,
+        },
+        "app_icon": existing.get("app_icon"),
+        "screenshots": existing.get("screenshots", []),
+        "icon_bytes": None,
+        "screenshot_bytes_list": [],
+        "manifest_data": existing.get("manifest_data") or {},
+        "cert_info": existing.get("cert_info") or {},
+        "apk_sha256": existing.get("apk_sha256"),
+    }
+
+    if not collected["permissions"] and isinstance(existing.get("module_scores"), dict):
+        perm_mod = existing.get("module_scores", {}).get("permission_analysis", {})
+        if isinstance(perm_mod, dict) and perm_mod.get("details", {}).get("requested_permissions"):
+            collected["permissions"] = perm_mod["details"]["requested_permissions"]
+
+    return run_pipeline(collected, target_model, enabled_modules, current_user)
 
 
 @router.post("/hash")

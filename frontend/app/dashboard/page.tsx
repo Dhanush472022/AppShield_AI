@@ -31,7 +31,7 @@ import {
   ShieldAlert,
   Activity,
 } from "lucide-react";
-import { api, getEmailInitials, getStoredScans, persistScanResult, persistScansList } from "@/lib/api";
+import { api, getCurrentScopedEmail, getEmailInitials, getStoredScans, persistScanResult, persistScansList } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import Sidebar from "@/components/Sidebar";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
@@ -646,11 +646,39 @@ function DashboardContent() {
   const pkgParam = searchParams.get("pkg");
 
   // Dynamic Scan State initialized from memory cache or persistent local storage
-  const [scans, setScansState] = useState<Record<string, ScanResult>>(lastDashboardScans);
-  const [openTabIds, setOpenTabIdsState] = useState<string[]>(lastDashboardOpenTabIds);
-  const [activeScanId, setActiveScanIdState] = useState<string | null>(lastDashboardActiveScanId);
+  const [scans, setScansState] = useState<Record<string, ScanResult>>(() => {
+    const initial: Record<string, ScanResult> = { ...lastDashboardScans };
+    if (typeof window !== "undefined" && scanIdParam) {
+      if (!initial[scanIdParam]) {
+        try {
+          const raw = window.sessionStorage.getItem(`appshield_scan_${scanIdParam}`)
+            || window.sessionStorage.getItem("appshield_last_scan");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.scan_id === scanIdParam) {
+              initial[scanIdParam] = parsed;
+            }
+          }
+        } catch {}
+      }
+    }
+    return initial;
+  });
+
+  const [openTabIds, setOpenTabIdsState] = useState<string[]>(() => {
+    let tabs = [...lastDashboardOpenTabIds];
+    if (scanIdParam) {
+      tabs = [scanIdParam, ...tabs.filter((id) => id !== scanIdParam)];
+    }
+    return tabs;
+  });
+
+  const [activeScanId, setActiveScanIdState] = useState<string | null>(() => {
+    if (scanIdParam) return scanIdParam;
+    return lastDashboardActiveScanId || (lastDashboardOpenTabIds.length > 0 ? lastDashboardOpenTabIds[0] : null);
+  });
   const [isLoadingInitial, setIsLoadingInitial] = useState<boolean>(() => {
-    return Object.keys(lastDashboardScans).length === 0;
+    return Object.keys(lastDashboardScans).length === 0 && !scanIdParam;
   });
 
   const setScans = (val: Record<string, ScanResult> | ((prev: Record<string, ScanResult>) => Record<string, ScanResult>)) => {
@@ -683,6 +711,22 @@ function DashboardContent() {
   // Overlays & Form States
   const [isRescanning, setIsRescanning] = useState<boolean>(false);
   const [rescanProgress, setRescanProgress] = useState<number>(0);
+  const [rescanSuccessNotice, setRescanSuccessNotice] = useState<string | null>(null);
+  const [rescanErrorNotice, setRescanErrorNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (rescanSuccessNotice) {
+      const t = setTimeout(() => setRescanSuccessNotice(null), 5000);
+      return () => clearTimeout(t);
+    }
+  }, [rescanSuccessNotice]);
+
+  useEffect(() => {
+    if (rescanErrorNotice) {
+      const t = setTimeout(() => setRescanErrorNotice(null), 6000);
+      return () => clearTimeout(t);
+    }
+  }, [rescanErrorNotice]);
   const [isReportOpen, setIsReportOpen] = useState<boolean>(false);
   const [selectedModule, setSelectedModule] = useState<ProcessedModule | null>(null);
   const [newScanInput, setNewScanInput] = useState<string>("");
@@ -839,7 +883,7 @@ function DashboardContent() {
   // Load Scan Data from persistent client storage and backend
   useEffect(() => {
     const initScans = async () => {
-      const activeEmail = (profile?.email || api.adminEmail() || "").trim().toLowerCase();
+      const activeEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).trim().toLowerCase();
       const isAdmin = profile?.role === "admin" || profile?.role === "super_admin" || api.adminRole() === "Administrator";
 
       // If user switched accounts, clear the previous user's in-memory tabs
@@ -851,9 +895,9 @@ function DashboardContent() {
       lastDashboardUserEmail = activeEmail;
 
       const loaded: Record<string, ScanResult> = { ...lastDashboardScans };
-      const tabOrder: string[] = [...lastDashboardOpenTabIds];
+      let tabOrder: string[] = [...lastDashboardOpenTabIds];
 
-      // 1. Load from persistent local storage for this user ONLY
+      // 1. Load from persistent local storage for this user
       const stored = getStoredScans(activeEmail);
       for (const s of stored) {
         if (s.scan_id && !loaded[s.scan_id]) {
@@ -883,17 +927,31 @@ function DashboardContent() {
       if (scanIdParam) {
         if (!loaded[scanIdParam]) {
           try {
-            const fetchTarget = await api.getScan(scanIdParam);
-            if (fetchTarget && fetchTarget.scan_id) {
-              const scanOwner = (fetchTarget.user_email || fetchTarget.scanned_by || "").toLowerCase();
-              if (isAdmin || !scanOwner || scanOwner === activeEmail) {
-                loaded[fetchTarget.scan_id] = fetchTarget;
-                if (!tabOrder.includes(fetchTarget.scan_id)) {
-                  tabOrder.unshift(fetchTarget.scan_id);
+            if (typeof window !== "undefined") {
+              const raw = window.sessionStorage.getItem(`appshield_scan_${scanIdParam}`)
+                || window.sessionStorage.getItem("appshield_last_scan");
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.scan_id === scanIdParam) {
+                  loaded[scanIdParam] = parsed;
                 }
               }
             }
+            if (!loaded[scanIdParam]) {
+              const fetchTarget = await api.getScan(scanIdParam);
+              if (fetchTarget && fetchTarget.scan_id) {
+                loaded[fetchTarget.scan_id] = fetchTarget;
+              }
+            }
           } catch {}
+        }
+        if (loaded[scanIdParam]) {
+          tabOrder = [scanIdParam, ...tabOrder.filter((id) => id !== scanIdParam)];
+        }
+      } else if (pkgParam) {
+        const matchingScan = Object.values(loaded).find((s) => s.package_name === pkgParam);
+        if (matchingScan) {
+          tabOrder = [matchingScan.scan_id, ...tabOrder.filter((id) => id !== matchingScan.scan_id)];
         }
       }
 
@@ -903,10 +961,17 @@ function DashboardContent() {
 
       if (scanIdParam && loaded[scanIdParam]) {
         setActiveScanId(scanIdParam);
+        lastDashboardActiveScanId = scanIdParam;
+      } else if (pkgParam && Object.values(loaded).find((s) => s.package_name === pkgParam)) {
+        const match = Object.values(loaded).find((s) => s.package_name === pkgParam)!;
+        setActiveScanId(match.scan_id);
+        lastDashboardActiveScanId = match.scan_id;
       } else if (tabOrder.length > 0) {
         setActiveScanId(tabOrder[0]);
+        lastDashboardActiveScanId = tabOrder[0];
       } else {
         setActiveScanId(null);
+        lastDashboardActiveScanId = null;
       }
 
       setIsLoadingInitial(false);
@@ -1090,12 +1155,25 @@ function DashboardContent() {
     const nextTabs = openTabIds.filter((id) => id !== idToClose);
     setOpenTabIds(nextTabs);
     if (activeScanId === idToClose) {
-      setActiveScanId(nextTabs.length > 0 ? nextTabs[0] : null);
+      const nextId = nextTabs.length > 0 ? nextTabs[0] : null;
+      setActiveScanId(nextId);
+      lastDashboardActiveScanId = nextId;
+      if (typeof window !== "undefined") {
+        if (nextId) {
+          window.history.replaceState(null, "", `/dashboard?scan_id=${encodeURIComponent(nextId)}`);
+        } else {
+          window.history.replaceState(null, "", `/dashboard`);
+        }
+      }
     }
   };
 
   const handleSelectTab = async (id: string) => {
     setActiveScanId(id);
+    lastDashboardActiveScanId = id;
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `/dashboard?scan_id=${encodeURIComponent(id)}`);
+    }
     if (!scans[id]?.module_scores) {
       try {
         const full = await api.getScan(id);
@@ -1121,7 +1199,7 @@ function DashboardContent() {
         setApkDownloadState(null);
         resultScan = await api.scanApkUpload(uploadedFile);
       } else {
-        const isPlayStore = input.includes("play.google.com") || input.startsWith("market://details");
+        const isPlayStore = input.includes("play.google.com") || input.includes("play.app.goo.gl") || input.startsWith("market://details");
         const isUrl = input.startsWith("http://") || input.startsWith("https://");
         const isHash = input.length === 64 && /^[a-fA-F0-9]+$/.test(input);
 
@@ -1192,17 +1270,21 @@ function DashboardContent() {
       }
 
       if (resultScan && resultScan.scan_id) {
-        const activeUserEmail = (profile?.email || api.adminEmail() || "").toLowerCase();
+        const activeUserEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).toLowerCase();
         if (!resultScan.user_email && activeUserEmail) {
           resultScan.user_email = activeUserEmail;
           resultScan.scanned_by = activeUserEmail;
         }
         setScans((prev) => ({ ...prev, [resultScan.scan_id]: resultScan }));
-        setOpenTabIds((prev) => (prev.includes(resultScan.scan_id) ? prev : [resultScan.scan_id, ...prev]));
+        setOpenTabIds((prev) => [resultScan.scan_id, ...prev.filter((id) => id !== resultScan.scan_id)]);
         setActiveScanId(resultScan.scan_id);
+        lastDashboardActiveScanId = resultScan.scan_id;
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", `/dashboard?scan_id=${encodeURIComponent(resultScan.scan_id)}`);
+        }
         setNewScanInput("");
         setSelectedUploadFile(null);
-        persistScanResult(resultScan);
+        persistScanResult(resultScan, activeUserEmail);
       }
     } catch (err: any) {
       alert(`Scan failed: ${err.message || "Threat engine connection error."}`);
@@ -1216,11 +1298,13 @@ function DashboardContent() {
     if (!activeScan) return;
     setIsRescanning(true);
     setRescanProgress(15);
+    setRescanSuccessNotice(null);
+    setRescanErrorNotice(null);
 
     const isDirectApk = activeScan.input_type === "apk_url" && Boolean(activeScan.download_url || activeScan.metadata?.download_url);
 
+    let pollTimer: any = null;
     if (isDirectApk) {
-      const targetUrl = (activeScan.download_url || activeScan.metadata?.download_url) as string;
       const trackerId = `track-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setApkDownloadState({
         visible: true,
@@ -1228,10 +1312,10 @@ function DashboardContent() {
         percent: 5,
         downloadedMb: 0,
         status: "connecting",
-        message: "Connecting to remote APK server...",
+        message: "Re-connecting to remote APK server...",
       });
 
-      const pollTimer = setInterval(async () => {
+      pollTimer = setInterval(async () => {
         try {
           const prog = await api.getApkDownloadProgress(trackerId);
           if (prog) {
@@ -1248,13 +1332,75 @@ function DashboardContent() {
           }
         } catch {}
       }, 350);
+    } else {
+      setApkDownloadState(null);
+    }
 
+    const progressTimer = setInterval(() => {
+      setRescanProgress((prev) => {
+        if (prev >= 90) return prev;
+        return prev + 12;
+      });
+    }, 200);
+
+    try {
+      let rescanned: any = null;
+
+      // 1. Primary method: call the dedicated rescan backend endpoint with current scan telemetry
       try {
-        const rescanned = await api.scanApkUrl(targetUrl, activeScan.model_used, trackerId);
-        clearInterval(pollTimer);
-        setRescanProgress(100);
-        if (rescanned && rescanned.scan_id) {
-          setScans((prev) => ({ ...prev, [rescanned.scan_id]: rescanned }));
+        rescanned = await api.rescan(activeScan.scan_id, activeScan.model_used, activeScan);
+      } catch (errRescan: any) {
+        // Fallback to direct scan endpoints if dedicated rescan route encounters an issue
+        if (isDirectApk) {
+          const targetUrl = (activeScan.download_url || activeScan.metadata?.download_url) as string;
+          rescanned = await api.scanApkUrl(targetUrl, activeScan.model_used);
+        } else if (activeScan.input_type === "hash" && activeScan.apk_sha256) {
+          rescanned = await api.scanByHash(activeScan.apk_sha256, activeScan.model_used);
+        } else if (activeScan.package_name) {
+          rescanned = await api.scanPackageName(activeScan.package_name, activeScan.model_used);
+        } else {
+          throw errRescan;
+        }
+      }
+
+      if (pollTimer) clearInterval(pollTimer);
+      clearInterval(progressTimer);
+      setRescanProgress(100);
+
+      if (rescanned && rescanned.scan_id) {
+        const activeUserEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).toLowerCase();
+        if (!rescanned.user_email && activeUserEmail) {
+          rescanned.user_email = activeUserEmail;
+          rescanned.scanned_by = activeUserEmail;
+        }
+
+        const oldScanId = activeScan.scan_id;
+        const newScanId = rescanned.scan_id;
+
+        // 1. Put into scans state dictionary
+        setScans((prev) => ({ ...prev, [newScanId]: rescanned }));
+
+        // 2. CRITICAL: Switch the active scan ID so dashboard immediately displays new results
+        setActiveScanId(newScanId);
+        lastDashboardActiveScanId = newScanId;
+
+        // 3. Update active workspace tabs: replace the old scan tab with the newly generated scan ID
+        setOpenTabIds((prev) => {
+          if (prev.includes(oldScanId)) {
+            return prev.map((id) => (id === oldScanId ? newScanId : id));
+          }
+          return [newScanId, ...prev.filter((id) => id !== newScanId)];
+        });
+
+        // 4. Update browser URL without reloading page
+        try {
+          window.history.replaceState(null, "", `/dashboard?scan_id=${newScanId}`);
+        } catch {}
+
+        // 5. Persist to storage across tabs and reload
+        persistScanResult(rescanned, activeUserEmail);
+
+        if (apkDownloadState) {
           setApkDownloadState({
             visible: true,
             active: false,
@@ -1262,55 +1408,38 @@ function DashboardContent() {
             downloadedMb: rescanned.metadata?.size_mb,
             totalMb: rescanned.metadata?.size_mb,
             status: "completed",
-            message: "APK Download Complete (100%)",
+            message: "APK Download & Re-Scan Complete (100%)",
           });
           setTimeout(() => {
             setApkDownloadState((prev) => (prev?.status === "completed" ? null : prev));
-          }, 5000);
+          }, 4000);
         }
-      } catch (err: any) {
-        clearInterval(pollTimer);
+
+        setRescanSuccessNotice(
+          `Successfully re-scanned "${rescanned.app_name || rescanned.package_name}". Threat dossier updated with fresh pipeline forensics.`
+        );
+      } else {
+        throw new Error("Rescan pipeline returned empty dossier result.");
+      }
+    } catch (err: any) {
+      if (pollTimer) clearInterval(pollTimer);
+      clearInterval(progressTimer);
+      const errMsg = err?.message || "Threat pipeline connection failed during rescan.";
+      setRescanErrorNotice(`Rescan failed: ${errMsg}`);
+      if (isDirectApk) {
         setApkDownloadState({
           visible: true,
           active: false,
           percent: 0,
           status: "error",
-          message: `Download failed: ${err.message || "Network error"}`,
+          message: `Download failed: ${errMsg}`,
         });
-      } finally {
-        setTimeout(() => {
-          setIsRescanning(false);
-          setRescanProgress(0);
-        }, 400);
       }
-      return;
-    }
-
-    setApkDownloadState(null);
-    const interval = setInterval(() => {
-      setRescanProgress((prev) => {
-        if (prev >= 90) return prev;
-        return prev + 15;
-      });
-    }, 250);
-
-    try {
-      let rescanned: any;
-      if (activeScan.package_name) {
-        rescanned = await api.scanPackageName(activeScan.package_name, activeScan.model_used);
-      }
-      clearInterval(interval);
-      setRescanProgress(100);
-      if (rescanned && rescanned.scan_id) {
-        setScans((prev) => ({ ...prev, [rescanned.scan_id]: rescanned }));
-      }
-    } catch (err) {
-      clearInterval(interval);
     } finally {
       setTimeout(() => {
         setIsRescanning(false);
         setRescanProgress(0);
-      }, 400);
+      }, 500);
     }
   };
 
@@ -1466,9 +1595,13 @@ function DashboardContent() {
       if (res.scan_result && res.scan_result.scan_id) {
         const newResult: ScanResult = res.scan_result;
         setScans((prev) => ({ ...prev, [newResult.scan_id]: newResult }));
-        setOpenTabIds((prev) => (prev.includes(newResult.scan_id) ? prev : [newResult.scan_id, ...prev]));
+        setOpenTabIds((prev) => [newResult.scan_id, ...prev.filter((id) => id !== newResult.scan_id)]);
         previousScanIdRef.current = newResult.scan_id;
         setActiveScanId(newResult.scan_id);
+        lastDashboardActiveScanId = newResult.scan_id;
+        if (typeof window !== "undefined") {
+          window.history.replaceState(null, "", `/dashboard?scan_id=${encodeURIComponent(newResult.scan_id)}`);
+        }
         persistScanResult(newResult);
       }
 
@@ -1789,6 +1922,38 @@ function DashboardContent() {
 
             {/* Scrollable Main Area */}
             <main className="flex-1 min-w-0 overflow-y-auto p-6 space-y-5 scrollbar-thin">
+              {/* Rescan Result Feedback Banner */}
+              {rescanSuccessNotice && (
+                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="font-medium">{rescanSuccessNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRescanSuccessNotice(null)}
+                    className="text-slate-400 hover:text-slate-700 text-xs px-2 py-0.5 cursor-pointer font-medium"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+              {rescanErrorNotice && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex items-center justify-between shadow-2xs animate-in fade-in">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span className="font-medium">{rescanErrorNotice}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRescanErrorNotice(null)}
+                    className="text-slate-400 hover:text-slate-700 text-xs px-2 py-0.5 cursor-pointer font-medium"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               {isLoadingInitial ? (
                 <div className="h-96 flex flex-col items-center justify-center space-y-2 text-slate-500">
                   <RotateCw className="w-6 h-6 text-blue-600 animate-spin" />

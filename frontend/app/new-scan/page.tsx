@@ -11,7 +11,7 @@ import {
 import clsx from "clsx";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api, persistScanResult } from "@/lib/api";
+import { api, getCurrentScopedEmail, persistScanResult } from "@/lib/api";
 import { NEW_SCAN } from "@/lib/messages";
 
 const ML_MODELS = [
@@ -295,7 +295,7 @@ export default function NewScanPage() {
       }
 
       if (result) {
-        const currentUserEmail = (api.adminEmail() || "").toLowerCase();
+        const currentUserEmail = (api.adminEmail() || getCurrentScopedEmail()).toLowerCase();
         if (!result.user_email && currentUserEmail) {
           result.user_email = currentUserEmail;
           result.scanned_by = currentUserEmail;

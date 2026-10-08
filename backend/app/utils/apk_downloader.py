@@ -103,6 +103,10 @@ def download_apk(
     url: str,
     progress_callback: Optional[Callable[[int, Optional[int]], None]] = None,
 ) -> Path:
+    clean_url = str(url).strip()
+    if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
+        clean_url = f"https://{clean_url}"
+
     dest = settings.TEMP_APK_DIR / f"{uuid.uuid4().hex}.apk"
     session = requests.Session()
     
@@ -136,13 +140,13 @@ def download_apk(
 
     try:
         try:
-            with session.get(url, stream=True, timeout=(25, 60), headers=headers, verify=True, allow_redirects=True) as r:
+            with session.get(clean_url, stream=True, timeout=(25, 60), headers=headers, verify=True, allow_redirects=True) as r:
                 r.raise_for_status()
                 _stream_to_file(r, dest, deadline, progress_callback)
             return dest
         except requests.exceptions.SSLError:
-            logger.warning(f"SSL verification failed for {url}, retrying without verification")
-            with session.get(url, stream=True, timeout=(25, 60), headers=headers, verify=False, allow_redirects=True) as r:
+            logger.warning(f"SSL verification failed for {clean_url}, retrying without verification")
+            with session.get(clean_url, stream=True, timeout=(25, 60), headers=headers, verify=False, allow_redirects=True) as r:
                 r.raise_for_status()
                 _stream_to_file(r, dest, deadline, progress_callback)
             return dest
