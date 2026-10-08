@@ -10,6 +10,8 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 - **8-Layer Forensic Inspection**: Evaluates Android permissions, Dalvik/DEX API calls, cryptographic certificate fingerprints, network endpoints, obfuscation indicators, review sentiment, and developer reputation.
 - **ML Ensemble Classification**: Soft-voting ensemble combining **LightGBM**, **XGBoost**, **CatBoost**, and **Random Forest** trained on Android malware benchmarks.
 - **Dynamic ROC & Telemetry**: Interactive ROC discrimination curve with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ calibrated to the active ML model.
+- **Ephemeral Sandbox & Threat Isolation**: Unofficial and sideloaded APK binaries are safely parsed in an isolated sandbox and automatically purged after extraction to prevent malware retention on the host system.
+- **Play Store Re-Scan Pipeline**: On-demand re-scanning is exclusively supported for official Google Play Store applications via live store telemetry, preserving immutable forensic integrity for purged off-store binaries (`Sandbox Purged`).
 - **AI Security Copilot**: Real-time natural language security analyst powered by Google Gemini (with local SOC fallback) for plain-English threat explanations.
 - **Forensic PDF Dossiers**: Generate on-demand single-app forensic dossiers and executive multi-app batch audit PDF reports.
 - **Zero-Config Database**: Works out of the box with local MongoDB (`localhost:27017`) or automatically falls back to an embedded local JSON database if MongoDB is not running.

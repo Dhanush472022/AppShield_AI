@@ -130,6 +130,39 @@ export function getCurrentScopedEmail(): string {
   return email || "guest@appshield.ai";
 }
 
+/**
+ * Determines if an application dossier represents a genuine Google Play Store app that can be re-scanned.
+ * Sideloaded / unofficial APKs (uploads, direct APK links, unverified mods) are purged from the secure
+ * sandbox after scanning for security, so re-scanning is exclusively reserved for Google Play Store apps.
+ */
+export function isRescannablePlayStoreApp(scan?: ScanResult | null): boolean {
+  if (!scan) return false;
+  const inputType = (scan.input_type || "").toLowerCase();
+  // Uploaded APK binaries and direct download link APKs are purged from sandbox after scanning
+  if (inputType === "apk_upload" || inputType === "apk_url") {
+    return false;
+  }
+  const appNameLower = (scan.app_name || "").toLowerCase();
+  const pkgLower = (scan.package_name || "").toLowerCase();
+  const isWhatsAppClone = (appNameLower.includes("whatsapp") || pkgLower.includes("whatsapp")) && pkgLower !== "com.whatsapp";
+  const isKnownMod =
+    isWhatsAppClone ||
+    ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "mod", "hack", "cracked", "instander", "revanced", "lucky.patcher"].some(
+      (term) => pkgLower.includes(term) || appNameLower.includes(term)
+    );
+  if (isKnownMod || scan.critical_override) {
+    return false;
+  }
+  const categoryLower = (scan.category || "").toLowerCase();
+  if (categoryLower.includes("sideload") || categoryLower.includes("unofficial") || categoryLower.includes("off-store")) {
+    return false;
+  }
+  if (scan.metadata?.is_sideload || scan.metadata?.is_mod) {
+    return false;
+  }
+  return inputType === "play_url" || inputType === "package_name";
+}
+
 export function getUserStorageKey(userEmail?: string): string {
   const email = (userEmail || getCurrentScopedEmail()).trim().toLowerCase();
   return `appshield_scans_${email || "guest"}`;

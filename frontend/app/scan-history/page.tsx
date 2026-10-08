@@ -9,7 +9,7 @@ import {
 import { Link as LinkIcon } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api, getCurrentScopedEmail, getStoredScans, persistScansList, removeStoredScan } from "@/lib/api";
+import { api, getCurrentScopedEmail, getStoredScans, isRescannablePlayStoreApp, persistScansList, removeStoredScan } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import clsx from "clsx";
 
@@ -273,6 +273,10 @@ export default function ScanHistoryPage() {
   }, [deleteNotice]);
 
   const executeRescanSingle = async (scanId: string, appName: string, scanObj: ScanResult) => {
+    if (!isRescannablePlayStoreApp(scanObj)) {
+      alert("Rescan is exclusive to verified Google Play Store applications. Sideloaded / unofficial APK binaries are automatically purged from the secure sandbox after analysis.");
+      return;
+    }
     setRescanningId(scanId);
     try {
       const rescanned = await api.rescan(scanId, scanObj.model_used, scanObj);
@@ -927,15 +931,24 @@ export default function ScanHistoryPage() {
                               >
                                 <FileText size={14} />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => executeRescanSingle(s.scan_id, s.app_name || s.package_name, s)}
-                                disabled={rescanningId === s.scan_id}
-                                title="Re-scan Application (Fresh Pipeline Analysis)"
-                                className="p-1 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-50"
-                              >
-                                <RotateCw size={14} className={rescanningId === s.scan_id ? "animate-spin text-emerald-600" : ""} />
-                              </button>
+                              {isRescannablePlayStoreApp(s) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => executeRescanSingle(s.scan_id, s.app_name || s.package_name, s)}
+                                  disabled={rescanningId === s.scan_id}
+                                  title="Re-scan Application (Live Play Store Telemetry)"
+                                  className="p-1 rounded text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  <RotateCw size={14} className={rescanningId === s.scan_id ? "animate-spin text-emerald-600" : ""} />
+                                </button>
+                              ) : (
+                                <span
+                                  title="Sandbox Purged: Rescan is exclusive to Google Play Store applications"
+                                  className="p-1 rounded text-slate-300 cursor-help"
+                                >
+                                  <ShieldCheck size={14} className="text-slate-400" />
+                                </span>
+                              )}
                               <button
                                 type="button"
                                 onClick={(e) => {

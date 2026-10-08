@@ -31,7 +31,7 @@ import {
   ShieldAlert,
   Activity,
 } from "lucide-react";
-import { api, getCurrentScopedEmail, getEmailInitials, getStoredScans, persistScanResult, persistScansList } from "@/lib/api";
+import { api, getCurrentScopedEmail, getEmailInitials, getStoredScans, isRescannablePlayStoreApp, persistScanResult, persistScansList } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import Sidebar from "@/components/Sidebar";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
@@ -1354,45 +1354,18 @@ function DashboardContent() {
 
   const handleRescan = async () => {
     if (!activeScan) return;
+
+    if (!isRescannablePlayStoreApp(activeScan)) {
+      setRescanErrorNotice(
+        "Rescan is exclusive to verified Google Play Store applications. Unofficial and sideloaded APK binaries are securely purged from the sandbox after analysis to prevent malware persistence."
+      );
+      return;
+    }
+
     setIsRescanning(true);
     setRescanProgress(15);
     setRescanSuccessNotice(null);
     setRescanErrorNotice(null);
-
-    const isDirectApk = activeScan.input_type === "apk_url" && Boolean(activeScan.download_url || activeScan.metadata?.download_url);
-
-    let pollTimer: any = null;
-    if (isDirectApk) {
-      const trackerId = `track-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setApkDownloadState({
-        visible: true,
-        active: true,
-        percent: 5,
-        downloadedMb: 0,
-        status: "connecting",
-        message: "Re-connecting to remote APK server...",
-      });
-
-      pollTimer = setInterval(async () => {
-        try {
-          const prog = await api.getApkDownloadProgress(trackerId);
-          if (prog) {
-            setApkDownloadState({
-              visible: true,
-              active: prog.status !== "completed" && prog.status !== "error",
-              percent: Math.max(5, prog.percent ?? 5),
-              downloadedMb: prog.downloaded_mb,
-              totalMb: prog.total_mb,
-              status: (prog.status as any) || "downloading",
-              message: prog.message || "Downloading APK...",
-            });
-            setRescanProgress(Math.min(95, prog.percent ?? 5));
-          }
-        } catch {}
-      }, 350);
-    } else {
-      setApkDownloadState(null);
-    }
 
     const progressTimer = setInterval(() => {
       setRescanProgress((prev) => {
@@ -1408,20 +1381,14 @@ function DashboardContent() {
       try {
         rescanned = await api.rescan(activeScan.scan_id, activeScan.model_used, activeScan);
       } catch (errRescan: any) {
-        // Fallback to direct scan endpoints if dedicated rescan route encounters an issue
-        if (isDirectApk) {
-          const targetUrl = (activeScan.download_url || activeScan.metadata?.download_url) as string;
-          rescanned = await api.scanApkUrl(targetUrl, activeScan.model_used);
-        } else if (activeScan.input_type === "hash" && activeScan.apk_sha256) {
-          rescanned = await api.scanByHash(activeScan.apk_sha256, activeScan.model_used);
-        } else if (activeScan.package_name) {
+        // Fallback: rescan directly via package name if dedicated rescan route encounters an issue
+        if (activeScan.package_name) {
           rescanned = await api.scanPackageName(activeScan.package_name, activeScan.model_used);
         } else {
           throw errRescan;
         }
       }
 
-      if (pollTimer) clearInterval(pollTimer);
       clearInterval(progressTimer);
       setRescanProgress(100);
 
@@ -1458,41 +1425,16 @@ function DashboardContent() {
         // 5. Persist to storage across tabs and reload
         persistScanResult(rescanned, activeUserEmail);
 
-        if (apkDownloadState) {
-          setApkDownloadState({
-            visible: true,
-            active: false,
-            percent: 100,
-            downloadedMb: rescanned.metadata?.size_mb,
-            totalMb: rescanned.metadata?.size_mb,
-            status: "completed",
-            message: "APK Download & Re-Scan Complete (100%)",
-          });
-          setTimeout(() => {
-            setApkDownloadState((prev) => (prev?.status === "completed" ? null : prev));
-          }, 4000);
-        }
-
         setRescanSuccessNotice(
-          `Successfully re-scanned "${rescanned.app_name || rescanned.package_name}". Threat dossier updated with fresh pipeline forensics.`
+          `Successfully re-scanned "${rescanned.app_name || rescanned.package_name}". Threat dossier updated with fresh Google Play forensics.`
         );
       } else {
         throw new Error("Rescan pipeline returned empty dossier result.");
       }
     } catch (err: any) {
-      if (pollTimer) clearInterval(pollTimer);
       clearInterval(progressTimer);
       const errMsg = err?.message || "Threat pipeline connection failed during rescan.";
       setRescanErrorNotice(`Rescan failed: ${errMsg}`);
-      if (isDirectApk) {
-        setApkDownloadState({
-          visible: true,
-          active: false,
-          percent: 0,
-          status: "error",
-          message: `Download failed: ${errMsg}`,
-        });
-      }
     } finally {
       setTimeout(() => {
         setIsRescanning(false);
@@ -1814,15 +1756,25 @@ function DashboardContent() {
           <div className="flex items-center gap-2">
             {activeScan && (
               <>
-                <button
-                  onClick={handleRescan}
-                  disabled={isRescanning}
-                  className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                  title="Re-run pipeline"
-                >
-                  <RotateCw className={`w-3.5 h-3.5 ${isRescanning ? "animate-spin text-blue-600" : "text-slate-500"}`} />
-                  <span className="hidden sm:inline">{isRescanning ? `${rescanProgress}%` : "Rescan"}</span>
-                </button>
+                {isRescannablePlayStoreApp(activeScan) ? (
+                  <button
+                    onClick={handleRescan}
+                    disabled={isRescanning}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    title="Re-run live Google Play security pipeline"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 ${isRescanning ? "animate-spin text-blue-600" : "text-slate-500"}`} />
+                    <span className="hidden sm:inline">{isRescanning ? `${rescanProgress}%` : "Rescan"}</span>
+                  </button>
+                ) : (
+                  <div
+                    className="h-8 px-2.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-500 text-xs font-medium flex items-center gap-1.5 cursor-help select-none"
+                    title="Rescan is exclusive to Google Play Store applications. Sideloaded / unofficial APK binaries are automatically purged from the secure sandbox after analysis."
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                    <span className="hidden sm:inline">Sandbox Purged</span>
+                  </div>
+                )}
 
                 <button
                   onClick={() => setIsReportOpen(true)}
