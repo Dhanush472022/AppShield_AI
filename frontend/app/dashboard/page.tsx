@@ -1069,8 +1069,8 @@ function DashboardContent() {
   const hasScreenshots = Boolean(activeScan?.screenshots && activeScan.screenshots.length > 0);
 
   const rawOverallScore = Number((activeScan?.overall_risk_score ?? 0).toFixed(1));
-  const isCriticalOverride = Boolean(humanVerdict.isCriticalOverride);
-  const overallScore = isCriticalOverride ? Math.max(rawOverallScore, 92.0) : rawOverallScore;
+  const isCriticalOverride = Boolean(humanVerdict.isCriticalOverride || activeScan?.critical_override);
+  const overallScore = rawOverallScore;
 
   const isSafe = !isCriticalOverride && overallScore < 30;
   const isSuspicious = !isCriticalOverride && overallScore >= 30 && overallScore < 70;
@@ -1880,7 +1880,9 @@ function DashboardContent() {
                   if (!tabScan) return null;
                   const isActive = tabId === activeScanId;
                   const tabScore = Number((tabScan.overall_risk_score ?? 0).toFixed(1));
-                  const tabSafe = tabScore < 30;
+                  const isTabCritical = Boolean(tabScan.critical_override);
+                  const tabSafe = !isTabCritical && tabScore < 30;
+                  const tabCaution = !isTabCritical && tabScore >= 30 && tabScore < 70;
 
                   return (
                     <div
@@ -1902,7 +1904,11 @@ function DashboardContent() {
                       </span>
                       <span
                         className={`text-[9px] px-1 py-0.2 rounded font-mono font-bold ${
-                          tabSafe ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                          tabSafe
+                            ? "bg-emerald-50 text-emerald-700"
+                            : tabCaution
+                            ? "bg-amber-50 text-amber-700"
+                            : "bg-rose-50 text-rose-700"
                         }`}
                       >
                         {tabScore.toFixed(1)}
