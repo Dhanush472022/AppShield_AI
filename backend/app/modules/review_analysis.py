@@ -147,7 +147,8 @@ def _sentiment_summary(reviews: List[Dict]) -> Tuple[Optional[float], Optional[s
     positive_count = 0
     total = len(reviews)
     for r in reviews:
-        rating = r.get("rating", 3)
+        raw_rating = r.get("rating")
+        rating = raw_rating if isinstance(raw_rating, (int, float)) else 3
         text = _normalize(r.get("text", ""))
         pos_hits = sum(1 for w in POSITIVE_WORDS if w in text)
         neg_hits = sum(1 for w in NEGATIVE_WORDS if w in text)
@@ -186,7 +187,7 @@ def analyze_reviews(reviews: List[Dict]) -> Dict:
         }
 
     duplicate_ratio = 1 - (len(set(texts)) / len(texts))
-    ratings = [r.get("rating", 3) for r in reviews]
+    ratings = [r.get("rating") if isinstance(r.get("rating"), (int, float)) else 3 for r in reviews]
     five_star_ratio = sum(1 for rating in ratings if rating == 5) / max(len(ratings), 1)
     burst_penalty = 0.2 if five_star_ratio > 0.9 else 0.0
 

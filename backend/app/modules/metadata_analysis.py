@@ -37,20 +37,30 @@ def analyze_metadata(metadata: Dict) -> Dict:
     risk = 0.0
     reasons = []
 
-    downloads = metadata.get("downloads", metadata.get("real_installs", metadata.get("min_installs", 0)))
-    rating_count = metadata.get("rating_count", metadata.get("ratings", 0))
+    downloads = metadata.get("downloads") or metadata.get("real_installs") or metadata.get("min_installs") or 0
+    if not isinstance(downloads, (int, float)):
+        downloads = 0
+
+    rating_count = metadata.get("rating_count") or metadata.get("ratings") or 0
+    if not isinstance(rating_count, (int, float)):
+        rating_count = 0
+
     days_since_last_update = _parse_last_updated_days(metadata)
+    if not isinstance(days_since_last_update, (int, float)):
+        days_since_last_update = 30
 
     # high downloads but almost no ratings = suspicious (rating manipulation / fake installs)
     if downloads > 100_000 and rating_count < downloads * 0.001:
         risk += 0.25
         reasons.append("Download count is disproportionately high compared to the number of ratings.")
 
-    if metadata.get("version_count", 1) <= 1 and downloads > 500_000:
+    version_count = metadata.get("version_count") or 1
+    if version_count <= 1 and downloads > 500_000:
         risk += 0.15
         reasons.append("App has significant install base but no version history — possible spoofed metadata.")
 
-    if metadata.get("size_mb", 20) < 1:
+    size_mb = metadata.get("size_mb") if metadata.get("size_mb") is not None else 20
+    if size_mb < 1:
         risk += 0.15
         reasons.append("App size is unusually small for its declared functionality.")
 

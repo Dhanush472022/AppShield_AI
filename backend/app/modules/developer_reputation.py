@@ -31,25 +31,24 @@ def analyze_developer(developer_info: Dict) -> Dict:
             risk += 0.15
             reasons.append("Developer account is relatively new (under 2 years).")
 
-    if "total_apps" in developer_info:
-        total_apps = developer_info.get("total_apps", 0)
-        if total_apps <= 1:
-            risk += 0.15
-            reasons.append("Developer has published only one app.")
+    total_apps = developer_info.get("total_apps")
+    if total_apps is not None and total_apps <= 1:
+        risk += 0.15
+        reasons.append("Developer has published only one app.")
 
-    if "is_verified" in developer_info and not developer_info.get("is_verified", False):
+    if "is_verified" in developer_info and developer_info.get("is_verified") is False:
         risk += 0.15
         reasons.append("Developer identity is not verified by the store.")
 
-    if "average_rating" in developer_info and developer_info.get("average_rating", 4.0) < 3.0:
+    avg_rating = developer_info.get("average_rating")
+    if avg_rating is not None and avg_rating < 3.0:
         risk += 0.15
         reasons.append("Developer's other apps have low average ratings.")
 
-    if "prior_takedowns" in developer_info:
-        prior_takedowns = developer_info.get("prior_takedowns", 0)
-        if prior_takedowns > 0:
-            risk += min(0.3, prior_takedowns * 0.1)
-            reasons.append(f"Developer has {prior_takedowns} prior app takedown(s) on record.")
+    prior_takedowns = developer_info.get("prior_takedowns")
+    if prior_takedowns is not None and prior_takedowns > 0:
+        risk += min(0.3, prior_takedowns * 0.1)
+        reasons.append(f"Developer has {prior_takedowns} prior app takedown(s) on record.")
 
     risk = min(1.0, risk)
     if not reasons:
