@@ -639,6 +639,29 @@ let lastDashboardActiveScanId: string | null = null;
 let lastDashboardBenchmark: any = null;
 let lastDashboardProfile: any = null;
 
+function getOpenTabIdsStorage(email?: string): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const key = email ? `appshield_open_tabs_${email}` : "appshield_open_tab_ids";
+    const raw = window.localStorage.getItem(key) || window.localStorage.getItem("appshield_open_tab_ids");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function saveOpenTabIdsStorage(tabs: string[], email?: string) {
+  if (typeof window === "undefined") return;
+  try {
+    if (email) {
+      window.localStorage.setItem(`appshield_open_tabs_${email}`, JSON.stringify(tabs));
+    }
+    window.localStorage.setItem("appshield_open_tab_ids", JSON.stringify(tabs));
+  } catch {}
+}
+
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -666,7 +689,13 @@ function DashboardContent() {
   });
 
   const [openTabIds, setOpenTabIdsState] = useState<string[]>(() => {
-    let tabs = [...lastDashboardOpenTabIds];
+    let tabs: string[] = [];
+    if (typeof window !== "undefined") {
+      tabs = getOpenTabIdsStorage();
+    }
+    if (tabs.length === 0 && lastDashboardOpenTabIds.length > 0) {
+      tabs = [...lastDashboardOpenTabIds];
+    }
     if (scanIdParam) {
       tabs = [scanIdParam, ...tabs.filter((id) => id !== scanIdParam)];
     }
@@ -693,6 +722,8 @@ function DashboardContent() {
     setOpenTabIdsState((prev) => {
       const next = typeof val === "function" ? val(prev) : val;
       lastDashboardOpenTabIds = next;
+      const activeEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).trim().toLowerCase();
+      saveOpenTabIdsStorage(next, activeEmail);
       return next;
     });
   };
@@ -895,35 +926,37 @@ function DashboardContent() {
       lastDashboardUserEmail = activeEmail;
 
       const loaded: Record<string, ScanResult> = { ...lastDashboardScans };
-      let tabOrder: string[] = [...lastDashboardOpenTabIds];
+      let tabOrder: string[] = [];
 
-      // 1. Load from persistent local storage for this user
+      // 1. Restore the user's previously open tabs from localStorage
+      const savedTabs = getOpenTabIdsStorage(activeEmail);
+      if (savedTabs.length > 0) {
+        tabOrder = [...savedTabs];
+      } else if (lastDashboardOpenTabIds.length > 0) {
+        tabOrder = [...lastDashboardOpenTabIds];
+      }
+
+      // 2. Load all scans from storage into loaded cache without polluting tabOrder
       const stored = getStoredScans(activeEmail);
       for (const s of stored) {
         if (s.scan_id && !loaded[s.scan_id]) {
           loaded[s.scan_id] = s;
-          if (!tabOrder.includes(s.scan_id)) {
-            tabOrder.push(s.scan_id);
-          }
         }
       }
 
-      // 2. Fetch user's own scans from backend (allUsers = false)
+      // 3. Fetch user's own scans from backend into loaded cache without polluting tabOrder
       try {
         const historyRes = await api.scanHistory(50, false);
         if (historyRes && Array.isArray(historyRes.scans)) {
           for (const s of historyRes.scans) {
             if (s.scan_id) {
               loaded[s.scan_id] = s;
-              if (!tabOrder.includes(s.scan_id)) {
-                tabOrder.push(s.scan_id);
-              }
             }
           }
         }
       } catch {}
 
-      // 3. If explicit scan_id in URL, ensure it is loaded and placed first
+      // 4. If explicit scan_id in URL, ensure it is loaded and placed first in tabOrder
       if (scanIdParam) {
         if (!loaded[scanIdParam]) {
           try {
@@ -952,6 +985,29 @@ function DashboardContent() {
         const matchingScan = Object.values(loaded).find((s) => s.package_name === pkgParam);
         if (matchingScan) {
           tabOrder = [matchingScan.scan_id, ...tabOrder.filter((id) => id !== matchingScan.scan_id)];
+        }
+      }
+
+      // Cap tabOrder to avoid tab bar bloat if legacy storage had excessive items
+      if (tabOrder.length > 5) {
+        tabOrder = tabOrder.slice(0, 5);
+      }
+
+      // Filter tabOrder to only retain scan IDs that actually exist in loaded
+      tabOrder = tabOrder.filter((id) => Boolean(loaded[id]));
+
+      // If user had zero open tabs and no scanIdParam, seed with at most ONE recent scan if never set before
+      if (tabOrder.length === 0 && !scanIdParam) {
+        let hasSavedTabs = false;
+        if (typeof window !== "undefined") {
+          hasSavedTabs = window.localStorage.getItem(`appshield_open_tabs_${activeEmail}`) !== null
+            || window.localStorage.getItem("appshield_open_tab_ids") !== null;
+        }
+        if (!hasSavedTabs) {
+          const availableScans = Object.values(loaded);
+          if (availableScans.length > 0) {
+            tabOrder = [availableScans[0].scan_id];
+          }
         }
       }
 
@@ -1154,6 +1210,8 @@ function DashboardContent() {
     e.stopPropagation();
     const nextTabs = openTabIds.filter((id) => id !== idToClose);
     setOpenTabIds(nextTabs);
+    const activeEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).trim().toLowerCase();
+    saveOpenTabIdsStorage(nextTabs, activeEmail);
     if (activeScanId === idToClose) {
       const nextId = nextTabs.length > 0 ? nextTabs[0] : null;
       setActiveScanId(nextId);
@@ -1697,48 +1755,37 @@ function DashboardContent() {
             </form>
           </div>
 
-          {/* Direct APK Download Progress Indicator (Visible ONLY for Direct Download Links) */}
+          {/* Direct APK Download Progress Indicator (Compact, Single-Row) */}
           {apkDownloadState?.visible && (
-            <div className="flex items-center gap-2.5 px-3 py-1 bg-blue-50/90 border border-blue-200/90 rounded-lg shrink-0 shadow-xs mr-3 transition-all duration-300">
-              <div className="flex items-center gap-2">
-                {apkDownloadState.status === "completed" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                ) : apkDownloadState.status === "error" ? (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                ) : (
-                  <div className="relative flex items-center justify-center">
-                    <Download className="w-3.5 h-3.5 text-blue-600 animate-bounce" />
-                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-blue-600 rounded-sm animate-ping" />
-                  </div>
-                )}
-                <div className="flex flex-col">
-                  <div className="flex items-center gap-1.5 leading-none">
-                    <span className="text-[11px] font-bold text-slate-800 tracking-tight">
-                      {apkDownloadState.status === "completed"
-                        ? "APK Downloaded"
-                        : apkDownloadState.status === "analyzing"
-                        ? "Decompiling APK"
-                        : apkDownloadState.status === "error"
-                        ? "Download Failed"
-                        : "Downloading APK"}
-                    </span>
-                    <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-100/90 px-1.5 py-0.5 rounded-sm">
-                      {apkDownloadState.percent}%
-                    </span>
-                  </div>
-                  {apkDownloadState.downloadedMb !== undefined && apkDownloadState.downloadedMb > 0 && (
-                    <span className="text-[10px] text-slate-500 font-mono leading-none mt-1">
-                      {apkDownloadState.downloadedMb} MB
-                      {apkDownloadState.totalMb ? ` / ${apkDownloadState.totalMb} MB` : ""}
-                    </span>
-                  )}
+            <div className="h-8 flex items-center gap-2 px-2.5 bg-blue-50/90 border border-blue-200/90 rounded-lg shrink-0 shadow-2xs mr-2 transition-all duration-300">
+              {apkDownloadState.status === "completed" ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              ) : apkDownloadState.status === "error" ? (
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              ) : (
+                <div className="relative flex items-center justify-center shrink-0">
+                  <Download className="w-3.5 h-3.5 text-blue-600 animate-bounce" />
+                  <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-blue-600 rounded-full animate-ping" />
                 </div>
-              </div>
+              )}
 
-              {/* Progress Bar Track */}
-              <div className="w-20 md:w-28 h-1.5 bg-slate-200/90 rounded-sm overflow-hidden relative shrink-0">
+              {/* Percent Badge */}
+              <span className="text-[11px] font-mono font-bold text-blue-700 bg-blue-100/90 px-1.5 py-0.5 rounded">
+                {apkDownloadState.percent}%
+              </span>
+
+              {/* Compact MB Telemetry */}
+              {apkDownloadState.downloadedMb !== undefined && apkDownloadState.downloadedMb > 0 && (
+                <span className="text-[10px] text-slate-500 font-mono whitespace-nowrap hidden sm:inline">
+                  {apkDownloadState.downloadedMb}
+                  {apkDownloadState.totalMb ? `/${apkDownloadState.totalMb}` : ""} MB
+                </span>
+              )}
+
+              {/* Slim Progress Bar */}
+              <div className="w-16 sm:w-20 h-1.5 bg-slate-200/90 rounded-full overflow-hidden shrink-0">
                 <div
-                  className={`h-full transition-all duration-300 ease-out ${
+                  className={`h-full transition-all duration-300 ease-out rounded-full ${
                     apkDownloadState.status === "completed"
                       ? "bg-emerald-500"
                       : apkDownloadState.status === "error"
@@ -1754,10 +1801,10 @@ function DashboardContent() {
                 <button
                   type="button"
                   onClick={() => setApkDownloadState(null)}
-                  className="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors cursor-pointer"
+                  className="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors cursor-pointer shrink-0"
                   title="Dismiss indicator"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3 h-3" />
                 </button>
               )}
             </div>

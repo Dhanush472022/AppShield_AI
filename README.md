@@ -6,14 +6,14 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 
 ## Key Features
 
-- **Multi-Vector Scanning**: Audit applications via Google Play Store URL, direct APK download link, local APK upload, Android package name, or SHA-256 hash.
+- **Multi-Vector Scanning**: Audit applications via Google Play Store URL, direct APK download link (with sleek real-time telemetry badge), local APK upload, Android package name, or SHA-256 hash.
 - **8-Layer Forensic Inspection**: Evaluates Android permissions, Dalvik/DEX API calls, cryptographic certificate fingerprints, network endpoints, obfuscation indicators, review sentiment, and developer reputation.
 - **ML Ensemble Classification**: Soft-voting ensemble combining **LightGBM**, **XGBoost**, **CatBoost**, and **Random Forest** trained on Android malware benchmarks.
 - **Dynamic ROC & Telemetry**: Interactive ROC discrimination curve with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ calibrated to the active ML model.
 - **AI Security Copilot**: Real-time natural language security analyst powered by Google Gemini (with local SOC fallback) for plain-English threat explanations.
 - **Forensic PDF Dossiers**: Generate on-demand single-app forensic dossiers and executive multi-app batch audit PDF reports.
 - **Zero-Config Database**: Works out of the box with local MongoDB (`localhost:27017`) or automatically falls back to an embedded local JSON database if MongoDB is not running.
-- **Persistent Audit History**: Dual-layer client storage synchronization and database persistence ensure all scan histories remain permanently available across component switches and sessions.
+- **Persistent Audit Workspace & Tab Management**: User-controlled workspace tabs with persistent closing state and direct single-scan targeting from history without unexpected tab resurrection.
 - **Multi-User Isolation**: Operator accounts with JWT authentication, Google OAuth 2.0, and email OTP password recovery.
 
 ---
