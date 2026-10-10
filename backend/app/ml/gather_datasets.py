@@ -52,13 +52,28 @@ CORE_TARGET_APPS = [
     "com.infonow.bofa",                      # Bank of America
     "com.revolut.revolut",                   # Revolut
     "com.transferwise.android",              # Wise
+    "com.barclays.android.barclaysmobilebanking", # Barclays
+    "com.santander.app",                     # Santander
+    "com.nu.production",                     # Nubank
+    "com.bankofbaroda.mconnect",             # bob World
+    "com.pnb.pnbone",                        # PNB ONE
+    "com.canarabank.mobility",               # Canara ai1
+    "com.idfcfirstbank.optimus",             # IDFC FIRST Bank
+    "com.federalbank.fedmobile",             # FedMobile
     # Crypto & Investment
     "com.binance.dev",                       # Binance
     "io.metamask",                           # MetaMask
     "com.coinbase.android",                  # Coinbase
+    "com.wallet.crypto.trustapp",            # Trust Wallet
+    "app.phantom",                           # Phantom Wallet
+    "com.bybit.app",                         # Bybit
+    "com.okinc.okex.gp",                     # OKX
+    "com.kucoin.android",                    # KuCoin
     "com.zerodha.kite3",                     # Zerodha Kite
     "com.nextbillion.groww",                 # Groww
     "com.msf.angelmobile",                   # Angel One
+    "com.coindcx.btc",                       # CoinDCX
+    "com.coinswitch.kuber",                  # CoinSwitch
     # Social & Communication
     "com.whatsapp",                          # WhatsApp
     "org.telegram.messenger",                # Telegram
@@ -68,6 +83,10 @@ CORE_TARGET_APPS = [
     "com.snapchat.android",                  # Snapchat
     "com.linkedin.android",                  # LinkedIn
     "com.truecaller",                        # Truecaller
+    # Telecom & Utilities
+    "com.jio.myjio",                         # MyJio
+    "com.myairtelapp",                       # Airtel Thanks
+    "com.mventus.selfcare.activity",         # Vi App
     # Shopping, Delivery & Transport
     "com.amazon.mShop.android.shopping",     # Amazon
     "com.flipkart.android",                  # Flipkart
@@ -78,9 +97,12 @@ CORE_TARGET_APPS = [
     "com.olacabs.customer",                  # Ola
     "com.rapido.passenger",                  # Rapido
     "cris.org.in.prs.ima",                   # IRCTC Rail Connect
+    "com.makemytrip",                        # MakeMyTrip
+    "in.redbus.android",                     # redBus
     # Government & Digital Identity
     "com.digilocker.android",                # DigiLocker
     "in.gov.umang.negd.g2c",                 # UMANG
+    "in.gov.uidai.myaadhaar",                # mAadhaar
     # Productivity, Browsers & Streaming
     "com.android.chrome",                    # Chrome
     "org.mozilla.firefox",                   # Firefox

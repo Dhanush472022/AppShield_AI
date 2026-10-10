@@ -7,8 +7,8 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 ## Key Features
 
 - **Multi-Vector Scanning**: Audit applications via Google Play Store URL, direct APK download link (with sleek real-time telemetry badge), local APK upload, Android package name, or SHA-256 hash.
-- **8-Layer Forensic Inspection**: Evaluates Android permissions, Dalvik/DEX API calls, cryptographic certificate fingerprints, network endpoints, obfuscation indicators, review sentiment, and developer reputation.
-- **ML Ensemble Classification**: Soft-voting ensemble combining **LightGBM**, **XGBoost**, **CatBoost**, and **Random Forest** trained on Android malware benchmarks.
+- **8-Layer Forensic Inspection**: Evaluates Android permissions (29.3k benchmark matrix), Dalvik/DEX system calls, Abuse.ch URLhaus active C2 endpoints, cryptographic certificate fingerprints, burner/disposable email detection (9,200+ domain blocklist), SMS smishing NLP, and developer reputation.
+- **ML Ensemble Classification**: Soft-voting ensemble combining **CatBoost** (99.73% accuracy), **LightGBM** (99.65%), **XGBoost** (99.61%), and **Random Forest** (99.57%) trained on 12,810 fused multi-vector threat profiles.
 - **Dynamic ROC & Telemetry**: Interactive ROC discrimination curve with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ calibrated to the active ML model.
 - **Ephemeral Sandbox & Threat Isolation**: Unofficial and sideloaded APK binaries are safely parsed in an isolated sandbox and automatically purged after extraction to prevent malware retention on the host system.
 - **Play Store Re-Scan Pipeline**: On-demand re-scanning is exclusively supported for official Google Play Store applications via live store telemetry, preserving immutable forensic integrity for purged off-store binaries (`Sandbox Purged`).

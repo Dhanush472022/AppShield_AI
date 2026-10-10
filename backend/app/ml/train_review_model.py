@@ -34,23 +34,34 @@ def train_review_classifier():
             labels.extend([is_fake_or_fraud, is_fake_or_fraud])
         print(f"Loaded {len(df_mobile)} mobile app store fraud reviews (weighted).")
 
-    # 2. Load Kaggle Benchmark Reviews (sample up to 25,000 rows for speed and balance)
+    # 2. Load Benchmark Reviews & SMS Smishing Corpus
     raw_dir = settings.DATASET_ROOT / "reviews" / "raw"
     for p in raw_dir.glob("*.csv"):
         try:
             df_raw = pd.read_csv(p)
-            text_col = "text_" if "text_" in df_raw.columns else "text"
-            label_col = "label" if "label" in df_raw.columns else "is_fake"
-            if text_col in df_raw.columns and label_col in df_raw.columns:
+            text_col = None
+            for c in ["text_", "text", "message", "review_text", "content"]:
+                if c in df_raw.columns:
+                    text_col = c
+                    break
+
+            label_col = None
+            for c in ["label", "is_fake", "fraud_label", "target"]:
+                if c in df_raw.columns:
+                    label_col = c
+                    break
+
+            if text_col and label_col:
                 sample = df_raw[[text_col, label_col]].dropna().sample(n=min(25000, len(df_raw)), random_state=42)
                 for _, row in sample.iterrows():
                     t = normalize_text(row[text_col])
                     if len(t) < 4:
                         continue
-                    lbl = 1 if str(row[label_col]).strip().upper() in ("CG", "FAKE", "1") else 0
+                    lbl_val = str(row[label_col]).strip().upper()
+                    lbl = 1 if lbl_val in ("CG", "FAKE", "1", "SPAM", "PHISHING", "FRAUD") else 0
                     texts.append(t)
                     labels.append(lbl)
-                print(f"Loaded {len(sample)} benchmark reviews from {p.name}.")
+                print(f"Loaded {len(sample)} training texts from {p.name}.")
         except Exception as e:
             print(f"Error loading {p.name}: {e}")
 

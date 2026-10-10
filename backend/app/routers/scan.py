@@ -446,6 +446,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
         try:
             found_apis = set()
             found_mods = set()
+            found_hosts = set()
             uses_reflection = False
             dex_count = 0
             
@@ -464,6 +465,15 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
                     if mod_sig.encode("utf-8") in dex_bytes:
                         found_mods.add(mod_sig)
 
+                # Extract embedded URLs / network endpoints for threat feed correlation
+                try:
+                    for raw_host in re.findall(rb"https?://([a-zA-Z0-9.-]+(?::[0-9]+)?)", dex_bytes):
+                        clean_h = raw_host.decode("utf-8", errors="ignore").split(":")[0].lower()
+                        if clean_h and "." in clean_h and not clean_h.endswith(".android.com") and not clean_h.endswith(".google.com"):
+                            found_hosts.add(clean_h)
+                except Exception:
+                    pass
+
                 if not uses_reflection:
                     if (
                         b"reflect" in dex_bytes
@@ -476,6 +486,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
 
             manifest_data["api_calls"] = list(found_apis)
             manifest_data["mod_signatures"] = list(found_mods)
+            manifest_data["network_hosts"] = list(found_hosts)
             manifest_data["uses_reflection"] = uses_reflection
         except Exception as dex_err:
             logger.warning(f"Fast DEX string scan warning: {dex_err}")

@@ -5,6 +5,10 @@ Automated Downloader & Ingestor for External Cybersecurity Datasets:
 3. MH-100K (Hugging Face: hendriow/mh100k) - 24,417 Dalvik API Names & Features
 4. Modern Fake Reviews (Hugging Face: Flowerly/modern-fake-reviews) - 32,339 AI/Bot vs Human Reviews
 5. Fake Reviews Benchmark (Hugging Face: theArijitDas/Fake-Reviews-Dataset) - 40,526 Labeled Reviews
+6. Android Malware Permissions (Hugging Face: srimeenakshiks/Android-Malware-Dataset) - 29,332 Permission Vectors
+7. Disposable & Temporary Email Domains (GitHub: disposable-email-domains) - 9,200+ Burner Domains
+8. SMS Smishing & Phishing Corpus (UCI / PyCon ML Benchmark) - 5,574 Labeled Mobile Scam Texts
+9. Abuse.ch URLhaus C2 & Malicious APK Payload Threat Feed - Real-Time Active Malware Endpoints
 """
 import io
 import zipfile
@@ -181,16 +185,145 @@ def download_benchmark_40k_fake_reviews():
         logger.error(f"Failed to download benchmark fake reviews: {e}")
         return False
 
+def download_android_malware_permissions_dataset():
+    """
+    Downloads Android Malware & Benign Permissions Matrix (29,332 apps, 86 permissions)
+    from Hugging Face (srimeenakshiks/Android-Malware-Dataset).
+    Saves to datasets/permissions/raw/permissions_android_malware_29k_benchmark.csv
+    """
+    out_dir = settings.DATASET_ROOT / "permissions" / "raw"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / "permissions_android_malware_29k_benchmark.csv"
+
+    if out_file.exists() and out_file.stat().st_size > 1000:
+        logger.info(f"6/9 Android Malware Permissions 29k dataset already exists at {out_file}")
+        return True
+
+    logger.info("6/9 Downloading Android Malware 29k Permissions Matrix from Hugging Face...")
+    url = "https://huggingface.co/datasets/srimeenakshiks/Android-Malware-Dataset/resolve/main/Android_Malware.csv"
+    try:
+        r = httpx.get(url, headers=HEADERS, timeout=90, follow_redirects=True)
+        if r.status_code == 200:
+            with open(out_file, "wb") as f:
+                f.write(r.content)
+            logger.info(f"[SUCCESS] Android Malware Permissions saved: {out_file} ({len(r.content)} bytes)")
+            return True
+        else:
+            logger.error(f"Android Malware Permissions returned status {r.status_code}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to download Android Malware Permissions: {e}")
+        return False
+
+def download_disposable_email_domains():
+    """
+    Downloads confirmed burner/disposable email domains blocklist (9,200+ domains)
+    from GitHub (disposable-email-domains/disposable-email-domains).
+    Saves to datasets/metadata/raw/disposable_email_domains.txt
+    """
+    out_dir = settings.DATASET_ROOT / "metadata" / "raw"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / "disposable_email_domains.txt"
+
+    if out_file.exists() and out_file.stat().st_size > 1000:
+        logger.info(f"7/9 Disposable email domains blocklist already exists at {out_file}")
+        return True
+
+    logger.info("7/9 Downloading Disposable Email Domains Blocklist from GitHub...")
+    url = "https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/master/disposable_email_blocklist.conf"
+    try:
+        r = httpx.get(url, headers=HEADERS, timeout=45, follow_redirects=True)
+        if r.status_code == 200:
+            domains = [line.strip().lower() for line in r.text.splitlines() if line.strip() and not line.startswith("#")]
+            with open(out_file, "w", encoding="utf-8") as f:
+                f.write("\n".join(domains))
+            logger.info(f"[SUCCESS] Disposable email domains saved: {len(domains)} domains to {out_file}")
+            return True
+        else:
+            logger.error(f"Disposable email domains returned status {r.status_code}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to download disposable email domains: {e}")
+        return False
+
+def download_sms_phishing_dataset():
+    """
+    Downloads UCI / PyCon SMS Phishing & Smishing benchmark dataset (5,574 labeled messages).
+    Converts and saves as CSV to datasets/reviews/raw/sms_phishing_dataset.csv
+    """
+    out_dir = settings.DATASET_ROOT / "reviews" / "raw"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / "sms_phishing_dataset.csv"
+
+    if out_file.exists() and out_file.stat().st_size > 1000:
+        logger.info(f"8/9 SMS Phishing/Smishing dataset already exists at {out_file}")
+        return True
+
+    logger.info("8/9 Downloading SMS Phishing & Smishing dataset from benchmark repository...")
+    url = "https://raw.githubusercontent.com/justmarkham/pycon-2016-tutorial/master/data/sms.tsv"
+    try:
+        r = httpx.get(url, headers=HEADERS, timeout=45, follow_redirects=True)
+        if r.status_code == 200:
+            df = pd.read_csv(io.StringIO(r.text), sep="\t", names=["label", "message"])
+            df.to_csv(out_file, index=False)
+            logger.info(f"[SUCCESS] SMS Phishing saved: {len(df)} samples to {out_file}")
+            return True
+        else:
+            logger.error(f"SMS Phishing returned status {r.status_code}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to download SMS phishing dataset: {e}")
+        return False
+
+def download_urlhaus_c2_threat_feed():
+    """
+    Downloads active Command & Control (C2) and malicious payload delivery URLs
+    from Abuse.ch URLhaus Threat Feed.
+    Saves clean CSV to datasets/apk_static/raw/urlhaus_malicious_urls.csv
+    """
+    out_dir = settings.DATASET_ROOT / "apk_static" / "raw"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_file = out_dir / "urlhaus_malicious_urls.csv"
+
+    if out_file.exists() and out_file.stat().st_size > 1000:
+        logger.info(f"9/9 Abuse.ch URLhaus threat feed already exists at {out_file}")
+        return True
+
+    logger.info("9/9 Downloading Abuse.ch URLhaus C2 & Malicious APK Payload Feed...")
+    url = "https://urlhaus.abuse.ch/downloads/csv_recent/"
+    try:
+        r = httpx.get(url, headers=HEADERS, timeout=60, follow_redirects=True)
+        if r.status_code == 200:
+            lines = [l for l in r.text.splitlines() if not l.startswith("#") and l.strip()]
+            header = "id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter\n"
+            content = header + "\n".join(lines)
+            with open(out_file, "w", encoding="utf-8") as f:
+                f.write(content)
+            logger.info(f"[SUCCESS] URLhaus threat feed saved: {len(lines)} active malicious URLs to {out_file}")
+            return True
+        else:
+            logger.error(f"URLhaus threat feed returned status {r.status_code}")
+            return False
+    except Exception as e:
+        logger.error(f"Failed to download URLhaus threat feed: {e}")
+        return False
+
 def run_all_downloads():
     s1 = download_kronodroid_dataset()
     s2 = download_kronodroid_real_device_dataset()
     s3 = download_mh100k_apis()
     s4 = download_modern_fake_reviews()
     s5 = download_benchmark_40k_fake_reviews()
+    s6 = download_android_malware_permissions_dataset()
+    s7 = download_disposable_email_domains()
+    s8 = download_sms_phishing_dataset()
+    s9 = download_urlhaus_c2_threat_feed()
     logger.info(
-        f"All downloads finished: "
+        f"All 9 downloads finished: "
         f"KronoDroidEmu={s1}, KronoDroidReal={s2}, MH-100K={s3}, "
-        f"ModernReviews={s4}, Benchmark40kReviews={s5}"
+        f"ModernReviews={s4}, Benchmark40kReviews={s5}, "
+        f"AndroidPerms29k={s6}, DisposableEmails={s7}, "
+        f"SMSPhishing={s8}, URLhausC2={s9}"
     )
 
 if __name__ == "__main__":

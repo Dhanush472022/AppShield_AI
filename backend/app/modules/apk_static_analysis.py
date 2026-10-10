@@ -55,6 +55,36 @@ def _load_modern_rules():
             logger.warning(f"Failed to read modern_malware_api_rules.json: {e}")
 
 
+_URLHAUS_HOSTS_CACHE: Optional[Set[str]] = None
+
+
+def _get_urlhaus_hosts() -> Set[str]:
+    global _URLHAUS_HOSTS_CACHE
+    if _URLHAUS_HOSTS_CACHE is not None:
+        return _URLHAUS_HOSTS_CACHE
+
+    hosts = set()
+    feed_path = settings.DATASET_ROOT / "apk_static" / "raw" / "urlhaus_malicious_urls.csv"
+    if feed_path.exists():
+        try:
+            import pandas as pd
+            from urllib.parse import urlparse
+            df = pd.read_csv(feed_path, on_bad_lines="skip")
+            if "url" in df.columns:
+                for u in df["url"].dropna():
+                    try:
+                        h = urlparse(str(u)).netloc.split(":")[0].lower()
+                        if h and not h.startswith("#"):
+                            hosts.add(h)
+                    except Exception:
+                        pass
+        except Exception as e:
+            logger.warning(f"Failed to load URLhaus threat feed: {e}")
+
+    _URLHAUS_HOSTS_CACHE = hosts
+    return _URLHAUS_HOSTS_CACHE
+
+
 def get_all_suspicious_apis() -> Set[str]:
     _load_modern_rules()
     apis = set(DEFAULT_SUSPICIOUS_API_CALLS)
@@ -76,7 +106,7 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
         "activities": [...], "services": [...], "receivers": [...],
         "api_calls": [...], "native_libs": [...], "min_sdk": int,
         "target_sdk": int, "is_debuggable": bool, "uses_reflection": bool,
-        "mod_signatures": [...]
+        "mod_signatures": [...], "network_hosts": [...]
     }
     """
     _load_modern_rules()
@@ -94,6 +124,19 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
         for sig in mod_signatures[:3]:
             label = MOD_FRAMEWORK_SIGNATURES.get(sig, "Third-party modding framework")
             reasons.append(f"Detected APK modding signature ({sig}): {label}.")
+
+    # 1b. Active C2 & Malicious URL detection (Abuse.ch URLhaus threat feed)
+    network_hosts = manifest_data.get("network_hosts", []) or manifest_data.get("c2_endpoints", [])
+    if network_hosts:
+        urlhaus_hosts = _get_urlhaus_hosts()
+        c2_hits = [h for h in network_hosts if str(h).lower().strip() in urlhaus_hosts]
+        if c2_hits:
+            risk += min(0.65, 0.40 + len(c2_hits) * 0.15)
+            sample_hits = ", ".join(sorted(set(c2_hits))[:3])
+            reasons.append(
+                f"Contains active malicious host/C2 endpoint ({sample_hits}) "
+                "matching abuse.ch URLhaus live mobile malware intelligence."
+            )
 
     # 2. Dynamic bytecode injection (Packers, dynamic droppers)
     dynamic_loaders = {"DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "dalvik.system.DexFile", "loadDex"} & api_calls
