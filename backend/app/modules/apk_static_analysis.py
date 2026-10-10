@@ -57,6 +57,25 @@ def _load_modern_rules():
 
 _URLHAUS_HOSTS_CACHE: Optional[Set[str]] = None
 
+TRUSTED_HOST_ALLOWLIST = {
+    "github.com", "raw.githubusercontent.com", "gitlab.com",
+    "google.com", "drive.google.com", "googleapis.com", "gstatic.com", "android.com", "googleusercontent.com",
+    "microsoft.com", "azure.com", "windows.net", "office.com",
+    "apple.com", "icloud.com",
+    "amazon.com", "amazonaws.com", "cloudfront.net",
+    "cloudflare.com", "fastly.net", "akamai.net", "akamaized.net",
+    "facebook.com", "fbcdn.net", "meta.com", "whatsapp.com", "instagram.com",
+    "twitter.com", "twimg.com", "x.com",
+    "discord.com", "cdn.discordapp.com", "slack.com",
+    "dropbox.com", "box.com", "onedrive.live.com",
+    "w3.org", "schema.org", "apache.org", "mozilla.org",
+}
+
+
+def _is_trusted_host(host: str) -> bool:
+    h = host.lower().strip()
+    return h in TRUSTED_HOST_ALLOWLIST or any(h.endswith("." + th) for th in TRUSTED_HOST_ALLOWLIST)
+
 
 def _get_urlhaus_hosts() -> Set[str]:
     global _URLHAUS_HOSTS_CACHE
@@ -74,7 +93,7 @@ def _get_urlhaus_hosts() -> Set[str]:
                 for u in df["url"].dropna():
                     try:
                         h = urlparse(str(u)).netloc.split(":")[0].lower()
-                        if h and not h.startswith("#"):
+                        if h and not h.startswith("#") and not _is_trusted_host(h):
                             hosts.add(h)
                     except Exception:
                         pass
