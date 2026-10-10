@@ -95,11 +95,30 @@ function getInputMethodMeta(type?: string) {
     };
   }
   return {
-    label: "Play Store",
-    icon: Play,
-    iconColor: "text-emerald-600",
-    bg: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    label: "Direct / Manual",
+    icon: Box,
+    iconColor: "text-slate-600",
+    bg: "bg-slate-50 text-slate-700 border-slate-200",
   };
+}
+
+// Helper to deduplicate scans list so only the single latest scan per app is kept
+function deduplicateLatestScans(scansList: ScanResult[]): ScanResult[] {
+  const seenApps = new Set<string>();
+  const deduped: ScanResult[] = [];
+  for (const s of scansList) {
+    const pkg = (s.package_name || "").trim().toLowerCase();
+    const name = (s.app_name || "").trim().toLowerCase();
+    const key = pkg || name || s.scan_id;
+    if (key && seenApps.has(key)) {
+      continue;
+    }
+    if (key) {
+      seenApps.add(key);
+    }
+    deduped.push(s);
+  }
+  return deduped;
 }
 
 // Helper for risk badge
@@ -287,7 +306,12 @@ export default function ScanHistoryPage() {
           rescanned.scanned_by = activeEmail;
         }
         setScans((prev) => {
-          const filtered = prev.filter((s) => s.scan_id !== scanId);
+          const filtered = prev.filter(
+            (s) =>
+              s.scan_id !== scanId &&
+              (!rescanned.package_name ||
+                s.package_name?.toLowerCase() !== rescanned.package_name.toLowerCase())
+          );
           return [rescanned, ...filtered];
         });
         setDeleteNotice(
@@ -388,10 +412,11 @@ export default function ScanHistoryPage() {
           }
         }
 
-        setScans(combined);
-        persistScansList(combined, activeEmail);
+        const dedupedList = deduplicateLatestScans(combined);
+        setScans(dedupedList);
+        persistScansList(dedupedList, activeEmail);
       } catch {
-        const fallback = getStoredScans(isViewingAll ? "all" : activeEmail);
+        const fallback = deduplicateLatestScans(getStoredScans(isViewingAll ? "all" : activeEmail));
         setScans(fallback);
       }
     };

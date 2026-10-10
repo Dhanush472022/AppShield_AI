@@ -560,6 +560,7 @@ def run_pipeline(
     model_name: Optional[str] = None,
     enabled_modules: Optional[str] = None,
     current_user: Optional[dict] = None,
+    save_to_db: bool = True,
 ) -> dict:
     """
     collected: normalized dict regardless of input source, shape:
@@ -1056,15 +1057,16 @@ def run_pipeline(
         **prediction,
     }
 
-    _save_scan_to_cache(scan_id, report)
+    if save_to_db:
+        _save_scan_to_cache(scan_id, report)
 
-    try:
-        clean_doc = {k: v for k, v in report.items() if k != "_id"}
-        scans_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
-        reports_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
-        logger.info(f"MongoDB Atlas: Persisted scan dossier {scan_id} ({report.get('app_name')}) for user {user_email}.")
-    except Exception as exc:
-        logger.warning(f"Failed to persist scan to MongoDB Atlas: {exc}")
+        try:
+            clean_doc = {k: v for k, v in report.items() if k != "_id"}
+            scans_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
+            reports_collection.replace_one({"scan_id": scan_id}, clean_doc, upsert=True)
+            logger.info(f"MongoDB Atlas: Persisted scan dossier {scan_id} ({report.get('app_name')}) for user {user_email}.")
+        except Exception as exc:
+            logger.warning(f"Failed to persist scan to MongoDB Atlas: {exc}")
     return report
 
 
@@ -1582,21 +1584,45 @@ async def scan_batch(
     }
 
 
+def _deduplicate_by_app(scans: List[dict], latest_only: bool = True) -> List[dict]:
+    """Retain only the single latest scan per application identity."""
+    if not latest_only:
+        return scans
+    seen_apps = set()
+    deduped = []
+    for sc in scans:
+        pkg = (sc.get("package_name") or "").strip().lower()
+        name = (sc.get("app_name") or "").strip().lower()
+        # Group by package name if present; otherwise fallback to app name or scan ID
+        key = pkg if pkg else name
+        if not key:
+            key = sc.get("scan_id")
+        if key in seen_apps:
+            continue
+        seen_apps.add(key)
+        deduped.append(sc)
+    return deduped
+
+
 @router.get("/history")
 def scan_history(
     limit: int = 50,
     all_users: bool = False,
+    latest_only: bool = True,
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     from app.routers.auth import is_admin_identity
 
+    # Query up to limit * 3 from database so deduplication doesn't starve the limit
+    db_fetch_limit = max(limit * 3, 200)
+
     # 1. If unauthenticated / guest session: strictly return guest-scoped scans
-    if not current_user:
-        scans_map: Dict[str, dict] = {}
+    if not current_user or not isinstance(current_user, dict):
+        all_guest_scans: List[dict] = []
         for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
             sc_email = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
             if sc_email in ("guest@appshield.ai", ""):
-                scans_map[scan_id] = sc
+                all_guest_scans.append(sc)
         try:
             guest_query = {"$or": [
                 {"user_email": "guest@appshield.ai"},
@@ -1605,15 +1631,17 @@ def scan_history(
                 {"user_email": None},
                 {"user_email": ""},
             ]}
-            docs = list(scans_collection.find(guest_query, {"_id": 0}).sort("_id", -1).limit(limit))
+            docs = list(scans_collection.find(guest_query, {"_id": 0}).sort("_id", -1).limit(db_fetch_limit))
+            seen_sids = {s.get("scan_id") for s in all_guest_scans if s.get("scan_id")}
             for d in docs:
                 sid = d.get("scan_id")
-                if sid and sid not in scans_map:
-                    scans_map[sid] = d
+                if sid and sid not in seen_sids:
+                    seen_sids.add(sid)
+                    all_guest_scans.append(d)
         except Exception as e:
             logger.debug(f"MongoDB guest history lookup error: {e}")
 
-        scans_list = list(scans_map.values())[:limit]
+        scans_list = _deduplicate_by_app(all_guest_scans, latest_only=latest_only)[:limit]
         return {
             "scans": scans_list,
             "total": len(scans_list),
@@ -1637,7 +1665,7 @@ def scan_history(
     # Security rule: only verified administrators can view all organization scans
     can_view_all = is_admin and all_users
 
-    scans_map: Dict[str, dict] = {}
+    all_user_scans: List[dict] = []
 
     # Check recent in-memory scans
     for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
@@ -1645,7 +1673,7 @@ def scan_history(
         sc_uid = sc.get("user_id")
 
         if can_view_all:
-            scans_map[scan_id] = sc
+            all_user_scans.append(sc)
         else:
             matches_user = False
             if user_email and sc_email == user_email:
@@ -1660,7 +1688,7 @@ def scan_history(
                 matches_user = True
 
             if matches_user:
-                scans_map[scan_id] = sc
+                all_user_scans.append(sc)
 
     # Merge with MongoDB docs
     try:
@@ -1696,15 +1724,17 @@ def scan_history(
 
             mongo_query = {"$or": user_or_conds} if user_or_conds else {"user_email": user_email}
 
-        docs = list(scans_collection.find(mongo_query, {"_id": 0}).sort("_id", -1).limit(limit))
+        docs = list(scans_collection.find(mongo_query, {"_id": 0}).sort("_id", -1).limit(db_fetch_limit))
+        seen_sids = {s.get("scan_id") for s in all_user_scans if s.get("scan_id")}
         for d in docs:
             sid = d.get("scan_id")
-            if sid and sid not in scans_map:
-                scans_map[sid] = d
+            if sid and sid not in seen_sids:
+                seen_sids.add(sid)
+                all_user_scans.append(d)
     except Exception as e:
         logger.debug(f"MongoDB history lookup error: {e}")
 
-    scans_list = list(scans_map.values())[:limit]
+    scans_list = _deduplicate_by_app(all_user_scans, latest_only=latest_only)[:limit]
     return {
         "scans": scans_list,
         "total": len(scans_list),
