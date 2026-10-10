@@ -37,7 +37,7 @@ ICONS_CACHE = DATASETS_ROOT / "icons" / "processed" / "icon_embeddings.cache"
 COMBINED_TRAIN_FILE = DATASETS_ROOT / "combined" / "processed" / "training_data.csv"
 
 # High-profile apps frequently impersonated by fraudsters or representing gold-standard benign baselines
-CORE_TARGET_APPS = [
+DEFAULT_CORE_TARGET_APPS = [
     # Top Banking & UPI
     "com.google.android.apps.nbu.paisa.user", # Google Pay
     "com.phonepe.app",                       # PhonePe
@@ -124,6 +124,30 @@ CORE_TARGET_APPS = [
     "com.kiloo.subwaysurf",                  # Subway Surfers
 ]
 
+
+def get_target_apps() -> List[str]:
+    """Dynamically load target brand package names from target_brands.json or fallback to defaults."""
+    target_path = settings.target_brands_path
+    if target_path.exists():
+        try:
+            with open(target_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list) and data:
+                    return [str(p).strip() for p in data if str(p).strip()]
+        except Exception as e:
+            logger.warning(f"Could not load {target_path}: {e}")
+    else:
+        try:
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(target_path, "w", encoding="utf-8") as f:
+                json.dump(DEFAULT_CORE_TARGET_APPS, f, indent=2)
+        except Exception:
+            pass
+    return list(DEFAULT_CORE_TARGET_APPS)
+
+
+CORE_TARGET_APPS = get_target_apps()
+
 _APP_INFO_CACHE: Dict[str, dict] = {}
 
 
@@ -144,14 +168,15 @@ def fetch_app_info(pkg: str) -> Optional[dict]:
     return None
 
 
-def harvest_brand_icons():
+def harvest_brand_icons(target_apps: Optional[List[str]] = None):
     """Download official Play Store icons for known target brands to build clone defense."""
-    logger.info(f"--- Phase 1: Harvesting Brand Protection Icons ({len(CORE_TARGET_APPS)} targets) ---")
+    targets = target_apps if target_apps is not None else get_target_apps()
+    logger.info(f"--- Phase 1: Harvesting Brand Protection Icons ({len(targets)} targets) ---")
 
     ICONS_RAW_DIR.mkdir(parents=True, exist_ok=True)
     downloaded = 0
 
-    for pkg in CORE_TARGET_APPS:
+    for pkg in targets:
         dest_path = ICONS_RAW_DIR / f"{pkg}.png"
         if dest_path.exists() and dest_path.stat().st_size > 1000:
             continue
@@ -185,12 +210,13 @@ def harvest_brand_icons():
     logger.info(f"Phase 1 Complete: {downloaded} new brand protection icons saved to datasets/icons/raw/.")
 
 
-def harvest_playstore_benign_samples() -> List[dict]:
+def harvest_playstore_benign_samples(target_apps: Optional[List[str]] = None) -> List[dict]:
     """Crawl real Google Play Store applications and extract realistic benign feature vectors."""
-    logger.info("--- Phase 2: Crawling Live Google Play Store App Telemetry ---")
+    targets = target_apps if target_apps is not None else get_target_apps()
+    logger.info(f"--- Phase 2: Crawling Live Google Play Store App Telemetry ({len(targets)} targets) ---")
 
     samples = []
-    for pkg in CORE_TARGET_APPS:
+    for pkg in targets:
         try:
             info = fetch_app_info(pkg)
             if not info:
@@ -314,26 +340,27 @@ def generate_malware_threat_samples(count: int = 1000) -> List[dict]:
     return samples
 
 
-def run_pipeline():
+def run_pipeline(target_apps: Optional[List[str]] = None, malware_count: int = 1000):
     """Run full automated harvesting, dataset compilation, and multi-model retraining."""
     start_time = time.time()
+    targets = target_apps if target_apps is not None else get_target_apps()
     logger.info("=== STARTING AUTONOMOUS DATASET HARVESTING & RETRAINING PIPELINE ===")
 
     # 1. Harvest Icons
     try:
-        harvest_brand_icons()
+        harvest_brand_icons(target_apps=targets)
     except Exception as exc:
         logger.warning(f"Icon harvesting encountered an error: {exc}")
 
     # 2. Scrape Real Play Store apps
     benign_samples = []
     try:
-        benign_samples = harvest_playstore_benign_samples()
+        benign_samples = harvest_playstore_benign_samples(target_apps=targets)
     except Exception as exc:
         logger.warning(f"Play Store scraping encountered an error: {exc}")
 
     # 3. Generate Malware Threat Vectors
-    malware_samples = generate_malware_threat_samples(count=1000)
+    malware_samples = generate_malware_threat_samples(count=malware_count)
 
     # 4. Merge into training_data.csv
     logger.info("--- Phase 4: Merging and Standardizing Combined Dataset ---")

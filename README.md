@@ -128,7 +128,15 @@ SMTP_PORT=587
 SMTP_USER=your_email@gmail.com
 SMTP_PASS=your_email_app_password
 SMTP_FROM=your_email@gmail.com
+
+# Threat Intelligence & Dynamic Security Feeds (Optional Customization)
+TRUSTED_HOST_ALLOWLIST=github.com,google.com,microsoft.com,apple.com
+SUSPICIOUS_REDIRECT_DOMAINS=t.me,telegram.me,bit.ly,tinyurl.com,wa.me,is.gd,cutt.ly,rb.gy
+# DISPOSABLE_DOMAINS_PATH=datasets/metadata/raw/disposable_email_domains.txt
+# URLHAUS_PATH=datasets/apk_static/raw/urlhaus_malicious_urls.csv
+# TARGET_BRANDS_PATH=datasets/icons/processed/target_brands.json
 ```
+
 
 ---
 

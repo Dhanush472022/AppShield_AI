@@ -15,7 +15,7 @@ def _get_disposable_domains() -> Set[str]:
         return _DISPOSABLE_DOMAINS_CACHE
 
     domains = set()
-    path = settings.DATASET_ROOT / "metadata" / "raw" / "disposable_email_domains.txt"
+    path = settings.disposable_domains_path
     if path.exists():
         try:
             with open(path, "r", encoding="utf-8") as f:
@@ -94,12 +94,11 @@ def analyze_developer(developer_info: Dict) -> Dict:
 
     # 7. Unverified redirect website or shortener
     website = str(developer_info.get("website") or "").strip().lower()
-    if website:
-        if any(h in website for h in ["t.me/", "telegram.me/", "bit.ly/", "tinyurl.com/", "wa.me/"]):
-            risk += 0.25
-            reasons.append(
-                f"Developer support website redirects to an unverified shortlink/messaging channel ({website}) instead of a verified corporate domain."
-            )
+    if website and settings.is_suspicious_redirect(website):
+        risk += 0.25
+        reasons.append(
+            f"Developer support website redirects to an unverified shortlink/messaging channel ({website}) instead of a verified corporate domain."
+        )
 
     risk = min(1.0, risk)
     if not reasons:

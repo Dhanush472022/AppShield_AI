@@ -469,7 +469,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
                 try:
                     for raw_host in re.findall(rb"https?://([a-zA-Z0-9.-]+(?::[0-9]+)?)", dex_bytes):
                         clean_h = raw_host.decode("utf-8", errors="ignore").split(":")[0].lower()
-                        if clean_h and "." in clean_h and not clean_h.endswith(".android.com") and not clean_h.endswith(".google.com"):
+                        if clean_h and "." in clean_h and not settings.is_trusted_host(clean_h):
                             found_hosts.add(clean_h)
                 except Exception:
                     pass

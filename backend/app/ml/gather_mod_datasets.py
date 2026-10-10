@@ -9,10 +9,11 @@ Extracts, enriches, and ingests:
 5. Retrains all 4 ML architectures (Random Forest, XGBoost, LightGBM, CatBoost)
    and regenerates benchmark_results.json.
 """
+import json
 import logging
 import random
 import time
-from typing import List
+from typing import List, Tuple, Optional, Dict
 
 import pandas as pd
 
@@ -22,6 +23,18 @@ logger = logging.getLogger("gather_mod_datasets")
 from app.config import settings
 from app.fusion.fusion_engine import FEATURE_ORDER
 from app.ml.train_models import train_all
+from app.modules.permission_analysis import (
+    DANGEROUS_PERMISSIONS,
+    CRITICAL_OFFSTORE_PERMISSIONS,
+)
+
+# Extract core dangerous permission suffixes dynamically
+CORE_DANGER_KEYWORDS: Tuple[str, ...] = tuple(
+    {
+        p.split(".")[-1].upper()
+        for p in (set(DANGEROUS_PERMISSIONS) | set(CRITICAL_OFFSTORE_PERMISSIONS.keys()))
+    }
+)
 
 DATASETS_ROOT = settings.DATASET_ROOT
 COMBINED_TRAIN_FILE = DATASETS_ROOT / "combined" / "processed" / "training_data.csv"
@@ -37,11 +50,13 @@ ANDROID_MALWARE_PERM_FILE = (
     / "raw"
     / "permissions_android_malware_29k_benchmark.csv"
 )
+MOD_PROFILES_CONFIG_FILE = DATASETS_ROOT / "combined" / "processed" / "mod_profiles.json"
+CLEAN_SIDELOAD_CONFIG_FILE = DATASETS_ROOT / "combined" / "processed" / "clean_sideload_profiles.json"
 
 # ---------------------------------------------------------------------------
-# Curated Real-World Mod APK & Off-Store Threat Intelligence Profiles
+# Curated Real-World Mod APK & Off-Store Threat Intelligence Profiles (Defaults)
 # ---------------------------------------------------------------------------
-KNOWN_MOD_APP_PROFILES = [
+DEFAULT_KNOWN_MOD_APP_PROFILES = [
     # --- Messaging & Social Clones (Icon clone + MT Manager + Overlay/Dropper) ---
     {
         "name": "GBWhatsApp",
@@ -323,9 +338,9 @@ KNOWN_MOD_APP_PROFILES = [
 ]
 
 # ---------------------------------------------------------------------------
-# Legitimate F-Droid & Clean Sideloaded Open-Source Baseline Profiles
+# Legitimate F-Droid & Clean Sideloaded Open-Source Baseline Profiles (Defaults)
 # ---------------------------------------------------------------------------
-CLEAN_SIDELOAD_PROFILES = [
+DEFAULT_CLEAN_SIDELOAD_PROFILES = [
     {
         "name": "Signal Private Messenger (Direct APK)",
         "pkg": "org.thoughtcrime.securesms",
@@ -423,6 +438,50 @@ CLEAN_SIDELOAD_PROFILES = [
         "label": 0,
     },
 ]
+
+
+def get_mod_app_profiles() -> List[dict]:
+    """Dynamically load known mod app profiles from JSON config or fallback to curated defaults."""
+    if MOD_PROFILES_CONFIG_FILE.exists():
+        try:
+            with open(MOD_PROFILES_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list) and data:
+                    return data
+        except Exception as e:
+            logger.warning(f"Could not load {MOD_PROFILES_CONFIG_FILE}: {e}")
+    else:
+        try:
+            MOD_PROFILES_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(MOD_PROFILES_CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(DEFAULT_KNOWN_MOD_APP_PROFILES, f, indent=2)
+        except Exception:
+            pass
+    return list(DEFAULT_KNOWN_MOD_APP_PROFILES)
+
+
+def get_clean_sideload_profiles() -> List[dict]:
+    """Dynamically load clean sideload profiles from JSON config or fallback to curated defaults."""
+    if CLEAN_SIDELOAD_CONFIG_FILE.exists():
+        try:
+            with open(CLEAN_SIDELOAD_CONFIG_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list) and data:
+                    return data
+        except Exception as e:
+            logger.warning(f"Could not load {CLEAN_SIDELOAD_CONFIG_FILE}: {e}")
+    else:
+        try:
+            CLEAN_SIDELOAD_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with open(CLEAN_SIDELOAD_CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(DEFAULT_CLEAN_SIDELOAD_PROFILES, f, indent=2)
+        except Exception:
+            pass
+    return list(DEFAULT_CLEAN_SIDELOAD_PROFILES)
+
+
+KNOWN_MOD_APP_PROFILES = get_mod_app_profiles()
+CLEAN_SIDELOAD_PROFILES = get_clean_sideload_profiles()
 
 
 def ingest_cicmaldroid_dataset(max_samples: int = 2500) -> List[dict]:
@@ -535,12 +594,13 @@ def ingest_cicmaldroid_dataset(max_samples: int = 2500) -> List[dict]:
     return extracted_samples
 
 
-def generate_curated_mod_samples(multiples_per_profile: int = 35) -> List[dict]:
+def generate_curated_mod_samples(profiles: Optional[List[dict]] = None, multiples_per_profile: int = 35) -> List[dict]:
     """Generates augmented threat vectors for known Mod APKs and predatory loan apps."""
-    logger.info(f"--- Step 2: Ingesting Known Mod APK Threat Intelligence ({len(KNOWN_MOD_APP_PROFILES)} profiles) ---")
+    active_profiles = profiles if profiles is not None else get_mod_app_profiles()
+    logger.info(f"--- Step 2: Ingesting Known Mod APK Threat Intelligence ({len(active_profiles)} profiles) ---")
     samples = []
 
-    for profile in KNOWN_MOD_APP_PROFILES:
+    for profile in active_profiles:
         for _ in range(multiples_per_profile):
             sample = {
                 "permission_risk": max(0.0, min(1.0, round(random.uniform(*profile["permission_risk"]) + random.gauss(0, 0.02), 4))),
@@ -558,12 +618,13 @@ def generate_curated_mod_samples(multiples_per_profile: int = 35) -> List[dict]:
     return samples
 
 
-def generate_clean_sideload_samples(multiples_per_profile: int = 40) -> List[dict]:
+def generate_clean_sideload_samples(profiles: Optional[List[dict]] = None, multiples_per_profile: int = 40) -> List[dict]:
     """Generates augmented benign vectors for legitimate F-Droid / Open-Source sideloaded apps."""
-    logger.info(f"--- Step 3: Ingesting Clean Sideloaded Open-Source Baseline ({len(CLEAN_SIDELOAD_PROFILES)} profiles) ---")
+    active_profiles = profiles if profiles is not None else get_clean_sideload_profiles()
+    logger.info(f"--- Step 3: Ingesting Clean Sideloaded Open-Source Baseline ({len(active_profiles)} profiles) ---")
     samples = []
 
-    for profile in CLEAN_SIDELOAD_PROFILES:
+    for profile in active_profiles:
         for _ in range(multiples_per_profile):
             sample = {
                 "permission_risk": max(0.0, min(1.0, round(random.uniform(*profile["permission_risk"]) + random.gauss(0, 0.02), 4))),
@@ -581,7 +642,7 @@ def generate_clean_sideload_samples(multiples_per_profile: int = 40) -> List[dic
     return samples
 
 
-def ingest_android_malware_permissions(max_samples: int = 2000) -> List[dict]:
+def ingest_android_malware_permissions(max_samples: int = 2000, danger_keywords: Optional[Tuple[str, ...]] = None) -> List[dict]:
     """
     Ingests real analyzed Android malware and benign permission vectors from the
     srimeenakshiks/Android-Malware-Dataset benchmark (29,332 apps).
@@ -599,9 +660,10 @@ def ingest_android_malware_permissions(max_samples: int = 2000) -> List[dict]:
     benign_df = df[df[target_col] == 0].sample(n=min(n_per_class, len(df[df[target_col] == 0])), random_state=42)
 
     perm_cols = [c for c in df.columns if c != target_col]
+    keywords = danger_keywords or CORE_DANGER_KEYWORDS
     danger_cols = [
         c for c in perm_cols
-        if any(k in c.upper() for k in ["SMS", "PHONE_STATE", "ALERT_WINDOW", "CONTACTS", "LOCATION", "SETTINGS", "CAMERA", "RECORD_AUDIO", "BOOT_COMPLETED", "GET_TASKS"])
+        if any(k in c.upper() for k in keywords)
     ]
 
     samples = []
@@ -644,22 +706,27 @@ def ingest_android_malware_permissions(max_samples: int = 2000) -> List[dict]:
     return samples
 
 
-def run_mod_dataset_pipeline():
+def run_mod_dataset_pipeline(
+    cic_max_samples: int = 2500,
+    mod_multiples: int = 35,
+    clean_multiples: int = 40,
+    perm_max_samples: int = 2000,
+):
     """Executes the complete dataset extraction, merging, and retraining pipeline."""
     start_time = time.time()
     logger.info("=== STARTING COMPREHENSIVE MOD APK & OFF-STORE DATASET HARVESTING ===")
 
     # 1. Real CICMalDroid2020 samples
-    cic_samples = ingest_cicmaldroid_dataset(max_samples=2500)
+    cic_samples = ingest_cicmaldroid_dataset(max_samples=cic_max_samples)
 
     # 2. Curated Mod APK & Predatory loan samples
-    mod_samples = generate_curated_mod_samples(multiples_per_profile=35)
+    mod_samples = generate_curated_mod_samples(multiples_per_profile=mod_multiples)
 
     # 3. Clean F-Droid & Sideloaded benign samples
-    clean_samples = generate_clean_sideload_samples(multiples_per_profile=40)
+    clean_samples = generate_clean_sideload_samples(multiples_per_profile=clean_multiples)
 
     # 4. Real Android Malware 29k Permissions benchmark
-    perm_samples = ingest_android_malware_permissions(max_samples=2000)
+    perm_samples = ingest_android_malware_permissions(max_samples=perm_max_samples)
 
     # 5. Merge into training_data.csv
     logger.info("--- Step 5: Merging and Standardizing Unified Dataset ---")

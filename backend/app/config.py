@@ -61,6 +61,63 @@ class Settings(BaseSettings):
     RISK_SUSPICIOUS_MAX: int = 69
     # >= 70 -> Fraudulent / High-Critical Risk
 
+    # --- Threat Intelligence & Security Feeds Configuration ---
+    TRUSTED_HOST_ALLOWLIST: str = os.getenv(
+        "TRUSTED_HOST_ALLOWLIST",
+        "github.com,raw.githubusercontent.com,gitlab.com,"
+        "google.com,drive.google.com,googleapis.com,gstatic.com,android.com,googleusercontent.com,"
+        "microsoft.com,azure.com,windows.net,office.com,"
+        "apple.com,icloud.com,"
+        "amazon.com,amazonaws.com,cloudfront.net,"
+        "cloudflare.com,fastly.net,akamai.net,akamaized.net,"
+        "facebook.com,fbcdn.net,meta.com,whatsapp.com,instagram.com,"
+        "twitter.com,twimg.com,x.com,"
+        "discord.com,cdn.discordapp.com,slack.com,"
+        "dropbox.com,box.com,onedrive.live.com,"
+        "w3.org,schema.org,apache.org,mozilla.org"
+    )
+
+    SUSPICIOUS_REDIRECT_DOMAINS: str = os.getenv(
+        "SUSPICIOUS_REDIRECT_DOMAINS",
+        "t.me,telegram.me,bit.ly,tinyurl.com,wa.me,is.gd,cutt.ly,rb.gy"
+    )
+
+    @property
+    def trusted_hosts(self) -> set:
+        return {h.strip().lower() for h in self.TRUSTED_HOST_ALLOWLIST.split(",") if h.strip()}
+
+    @property
+    def suspicious_redirect_hosts(self) -> set:
+        return {h.strip().lower() for h in self.SUSPICIOUS_REDIRECT_DOMAINS.split(",") if h.strip()}
+
+    def is_trusted_host(self, host: str) -> bool:
+        h = str(host or "").strip().lower()
+        if not h:
+            return False
+        trusted = self.trusted_hosts
+        return h in trusted or any(h.endswith("." + th) for th in trusted)
+
+    def is_suspicious_redirect(self, url: str) -> bool:
+        u = str(url or "").strip().lower()
+        if not u:
+            return False
+        return any(r in u for r in self.suspicious_redirect_hosts)
+
+    @property
+    def disposable_domains_path(self) -> Path:
+        custom = os.getenv("DISPOSABLE_DOMAINS_PATH")
+        return Path(custom) if custom else self.DATASET_ROOT / "metadata" / "raw" / "disposable_email_domains.txt"
+
+    @property
+    def urlhaus_path(self) -> Path:
+        custom = os.getenv("URLHAUS_PATH")
+        return Path(custom) if custom else self.DATASET_ROOT / "apk_static" / "raw" / "urlhaus_malicious_urls.csv"
+
+    @property
+    def target_brands_path(self) -> Path:
+        custom = os.getenv("TARGET_BRANDS_PATH")
+        return Path(custom) if custom else self.DATASET_ROOT / "icons" / "processed" / "target_brands.json"
+
     # --- Module weights used by the fallback rule-based fusion
     # (used only when no trained ML classifier is available yet) ---
     MODULE_WEIGHTS: dict = {
