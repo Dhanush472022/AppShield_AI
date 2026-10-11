@@ -57,6 +57,8 @@ datasets/*/processed/*
 !datasets/certificates/processed/*.csv
 !datasets/apk_static/processed/modern_malware_api_rules.json
 !datasets/reviews/processed/appstore_fraud_reviews.csv
+!datasets/metadata/raw/disposable_email_domains.txt
+!datasets/reviews/processed/fake_review_model.joblib
 
 # Scratch Folders
 scratch/
