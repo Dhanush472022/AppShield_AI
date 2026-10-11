@@ -37,7 +37,7 @@ const DEFAULT_METRICS: BenchmarkData = {
       id: "lightgbm",
       name: "LightGBM",
       shortName: "LGBM",
-      accuracy: 99.93,
+      accuracy: 99.65,
       weight: "28%",
       dotColor: "bg-sky-500",
       barColor: "bg-sky-500",
@@ -46,7 +46,7 @@ const DEFAULT_METRICS: BenchmarkData = {
       id: "random_forest",
       name: "Random Forest",
       shortName: "RF",
-      accuracy: 99.86,
+      accuracy: 99.57,
       weight: "24%",
       dotColor: "bg-emerald-500",
       barColor: "bg-emerald-500",
@@ -55,7 +55,7 @@ const DEFAULT_METRICS: BenchmarkData = {
       id: "catboost",
       name: "CatBoost",
       shortName: "CatBoost",
-      accuracy: 99.79,
+      accuracy: 99.73,
       weight: "26%",
       dotColor: "bg-indigo-500",
       barColor: "bg-indigo-500",
@@ -64,7 +64,7 @@ const DEFAULT_METRICS: BenchmarkData = {
       id: "xgboost",
       name: "XGBoost",
       shortName: "XGB",
-      accuracy: 99.79,
+      accuracy: 99.61,
       weight: "22%",
       dotColor: "bg-violet-500",
       barColor: "bg-violet-500",
@@ -72,9 +72,11 @@ const DEFAULT_METRICS: BenchmarkData = {
   ],
 };
 
+const STORAGE_KEY = "appshield_ml_models_expanded";
+
 // Persistent module-level cache across route transitions
 let cachedBenchmarkState: BenchmarkData | null = null;
-let cachedShowDetails: boolean = true;
+let cachedShowDetails: boolean = false; // Collapsed by default so it never auto-expands across navbar navigation
 
 interface ModelAccuracyCardProps {
   collapsed?: boolean;
@@ -82,7 +84,7 @@ interface ModelAccuracyCardProps {
 
 export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCardProps) {
   const [data, setDataState] = useState<BenchmarkData>(() => cachedBenchmarkState || DEFAULT_METRICS);
-  const [showDetails, setShowDetailsState] = useState(cachedShowDetails);
+  const [showDetails, setShowDetailsState] = useState<boolean>(cachedShowDetails);
 
   const setData = (val: BenchmarkData | ((prev: BenchmarkData) => BenchmarkData)) => {
     setDataState((prev) => {
@@ -96,9 +98,35 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
     setShowDetailsState((prev) => {
       const next = typeof val === "function" ? val(prev) : val;
       cachedShowDetails = next;
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, String(next));
+          window.dispatchEvent(new CustomEvent("appshield_ml_card_toggle", { detail: next }));
+        } catch {}
+      }
       return next;
     });
   };
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(STORAGE_KEY);
+      if (stored !== null) {
+        const val = stored === "true";
+        setShowDetailsState(val);
+        cachedShowDetails = val;
+      }
+    } catch {}
+
+    const handleToggle = (e: any) => {
+      if (typeof e?.detail === "boolean") {
+        setShowDetailsState(e.detail);
+        cachedShowDetails = e.detail;
+      }
+    };
+    window.addEventListener("appshield_ml_card_toggle", handleToggle);
+    return () => window.removeEventListener("appshield_ml_card_toggle", handleToggle);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -117,22 +145,22 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
         const lgbmAcc =
           results.lightgbm?.accuracy !== undefined
             ? Number(results.lightgbm.accuracy)
-            : 99.93;
+            : 99.65;
 
         const rfAcc =
           results.random_forest?.accuracy !== undefined
             ? Number(results.random_forest.accuracy)
-            : 99.86;
+            : 99.57;
 
         const cbAcc =
           results.catboost?.accuracy !== undefined
             ? Number(results.catboost.accuracy)
-            : 99.79;
+            : 99.73;
 
         const xgbAcc =
           results.xgboost?.accuracy !== undefined
             ? Number(results.xgboost.accuracy)
-            : 99.79;
+            : 99.61;
 
         setData({
           ensemble: {
@@ -162,12 +190,12 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
     return (
       <div
         className="flex justify-center py-0.5"
-        title={`ML Accuracy:\n• Ensemble: ${data.ensemble.accuracy.toFixed(1)}%\n• LightGBM: ${data.models[0].accuracy.toFixed(1)}%\n• Random Forest: ${data.models[1].accuracy.toFixed(1)}%\n• CatBoost: ${data.models[2].accuracy.toFixed(1)}%\n• XGBoost: ${data.models[3].accuracy.toFixed(1)}%`}
+        title={`ML Accuracy:\n• Ensemble: ${data.ensemble.accuracy.toFixed(2)}%\n• LightGBM: ${data.models[0].accuracy.toFixed(2)}%\n• Random Forest: ${data.models[1].accuracy.toFixed(2)}%\n• CatBoost: ${data.models[2].accuracy.toFixed(2)}%\n• XGBoost: ${data.models[3].accuracy.toFixed(2)}%`}
       >
         <div className="w-9 h-9 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/50 flex flex-col items-center justify-center text-slate-700 transition-colors cursor-pointer group shadow-2xs">
           <Cpu size={14} className="text-blue-600 shrink-0" />
           <span className="text-[8px] font-mono font-bold text-slate-800 leading-none mt-0.5">
-            {data.ensemble.accuracy.toFixed(1)}%
+            {data.ensemble.accuracy.toFixed(2)}%
           </span>
         </div>
       </div>
@@ -178,7 +206,11 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
   return (
     <div className="rounded-xl border border-slate-200/90 bg-gradient-to-b from-slate-50/90 via-white to-slate-50/60 p-2.5 shadow-2xs space-y-2 transition-all">
       {/* ── Card Header ── */}
-      <div className="flex items-center justify-between">
+      <div
+        className="flex items-center justify-between cursor-pointer select-none"
+        onClick={() => setShowDetails((prev) => !prev)}
+        title={showDetails ? "Collapse individual models" : "Expand individual models"}
+      >
         <div className="flex items-center gap-1.5">
           <div className="w-5 h-5 rounded-md bg-blue-50 border border-blue-200/70 flex items-center justify-center text-blue-600 shrink-0">
             <Cpu size={11} />
@@ -199,11 +231,14 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
 
           <button
             type="button"
-            onClick={() => setShowDetails((prev) => !prev)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowDetails((prev) => !prev);
+            }}
             className="text-slate-400 hover:text-slate-600 p-0.5 rounded transition-colors cursor-pointer"
             title={showDetails ? "Collapse individual models" : "Expand individual models"}
           >
-            {showDetails ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
+            {showDetails ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           </button>
         </div>
       </div>
@@ -221,7 +256,7 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
             </span>
           </div>
           <span className="font-mono text-xs font-extrabold text-blue-700">
-            {data.ensemble.accuracy.toFixed(1)}%
+            {data.ensemble.accuracy.toFixed(2)}%
           </span>
         </div>
 
@@ -243,7 +278,7 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
 
       {/* ── Individual Models List (Expandable) ── */}
       {showDetails && (
-        <div className="space-y-1 pt-0.5 border-t border-slate-100">
+        <div className="space-y-1 pt-0.5 border-t border-slate-100 animate-in fade-in duration-200">
           <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider text-slate-400 px-0.5 pt-0.5">
             <span>Individual Models</span>
             <span>Acc / Wt</span>
@@ -263,7 +298,7 @@ export default function ModelAccuracyCard({ collapsed = false }: ModelAccuracyCa
                   </span>
                   <div className="flex items-center gap-1.5 font-mono text-[10px] shrink-0">
                     <span className="font-semibold text-slate-800">
-                      {model.accuracy.toFixed(1)}%
+                      {model.accuracy.toFixed(2)}%
                     </span>
                     <span className="text-slate-400 text-[9px]">
                       ({model.weight})

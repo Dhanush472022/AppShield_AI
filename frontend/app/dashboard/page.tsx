@@ -508,9 +508,9 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
   const getDynamicStats = (key: string, defAcc: string, defRoc: number, defRecall: string, defFpr: string) => {
     if (liveBenchmark && liveBenchmark[key]) {
       const b = liveBenchmark[key];
-      const acc = b.accuracy !== undefined ? `${Number(b.accuracy).toFixed(1)}%` : defAcc;
+      const acc = b.accuracy !== undefined ? `${Number(b.accuracy).toFixed(2)}%` : defAcc;
       const roc = b.roc_auc !== undefined ? Number(b.roc_auc) : defRoc;
-      const rec = b.recall !== undefined ? `${Number(b.recall).toFixed(1)}%` : defRecall;
+      const rec = b.recall !== undefined ? `${Number(b.recall).toFixed(2)}%` : defRecall;
       const fprVal = b.recall !== undefined ? Math.max(0.05, 100 - Number(b.recall)) : 0.1;
       const fpr = `<${fprVal < 0.2 ? "0.1%" : fprVal < 0.5 ? "0.3%" : "1.0%"}>`;
       return { acc, roc, rec, fpr };
@@ -519,7 +519,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
   };
 
   if (raw.includes("ensemble")) {
-    const s = getDynamicStats("ensemble", "99.9%", 1.0, "99.9%", "<0.1%");
+    const s = getDynamicStats("ensemble", "99.93%", 1.0, "99.93%", "<0.1%");
     return {
       name: "Ensemble (RF + XGB + LGBM + CatBoost)",
       shortName: "Ensemble",
@@ -536,7 +536,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
     };
   }
   if (raw.includes("lightgbm") || raw.includes("lgbm")) {
-    const s = getDynamicStats("lightgbm", "99.9%", 1.0, "99.9%", "<0.1%");
+    const s = getDynamicStats("lightgbm", "99.65%", 1.0, "99.65%", "<0.1%");
     return {
       name: "LightGBM",
       shortName: "LightGBM",
@@ -553,7 +553,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
     };
   }
   if (raw.includes("xgboost")) {
-    const s = getDynamicStats("xgboost", "99.8%", 0.9998, "99.8%", "<0.3%");
+    const s = getDynamicStats("xgboost", "99.61%", 0.9999, "99.61%", "<0.3%");
     return {
       name: "XGBoost",
       shortName: "XGBoost",
@@ -570,7 +570,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
     };
   }
   if (raw.includes("catboost")) {
-    const s = getDynamicStats("catboost", "99.8%", 1.0, "99.8%", "<0.3%");
+    const s = getDynamicStats("catboost", "99.73%", 0.9998, "99.73%", "<0.3%");
     return {
       name: "CatBoost",
       shortName: "CatBoost",
@@ -587,7 +587,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
     };
   }
   if (raw.includes("randomforest") || raw.includes("forest") || raw.includes("rf")) {
-    const s = getDynamicStats("random_forest", "99.9%", 1.0, "99.9%", "<0.2%");
+    const s = getDynamicStats("random_forest", "99.57%", 0.9995, "99.57%", "<0.2%");
     return {
       name: "Random Forest",
       shortName: "Random Forest",
@@ -604,7 +604,7 @@ function getModelTelemetry(rawModel?: string, liveBenchmark?: any): ModelTelemet
     };
   }
   const cleanName = (rawModel || "Ensemble Classifier").split("(")[0].trim();
-  const s = getDynamicStats("ensemble", "99.9%", 1.0, "99.9%", "<0.1%");
+  const s = getDynamicStats("ensemble", "99.93%", 1.0, "99.93%", "<0.1%");
   return {
     name: rawModel || "Ensemble Classifier",
     shortName: cleanName.length > 15 ? cleanName.slice(0, 15) : cleanName,
