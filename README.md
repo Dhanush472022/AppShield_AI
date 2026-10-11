@@ -30,6 +30,79 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 
 ---
 
+## System Architecture
+
+AppShield AI follows a decoupled, micro-modular architecture designed for high-throughput forensic analysis, real-time threat intelligence, and zero persistence of untrusted binaries.
+
+```mermaid
+flowchart TD
+    subgraph Client["1. Client Presentation Layer (Next.js 14 / TypeScript)"]
+        UI["Multi-Tab Forensic Workspace (Up to 20 Dossiers)"]
+        INPUT["Multi-Vector Ingestion (Play URL / APK / Package / Hash)"]
+        COPILOT_UI["Interactive AI Copilot Dock (Live Context)"]
+        HIST_UI["Atomic Scan History & Batch Management"]
+    end
+
+    subgraph Gateway["2. API Gateway & Routing (FastAPI / Python 3.10+)"]
+        AUTH["JWT Authentication & RBAC Engine"]
+        SANDBOX["Ephemeral Sandbox (Zero-Persistence Policy)"]
+        SCAN_ROUTER["Forensic Pipeline Orchestrator (/api/scan)"]
+        COP_ROUTER["Copilot Intelligence Router (/api/copilot)"]
+        REP_ROUTER["ReportLab PDF Dossier Engine (/api/reports)"]
+    end
+
+    subgraph Modules["3. 8-Layer Forensic Inspection Subsystems"]
+        M1["Permission Matrix Analyzer (29.3k Benchmark)"]
+        M2["Static DEX Bytecode Analyzer (Androguard & API Calls)"]
+        M3["Developer Reputation Engine (9.2k Disposable Domains)"]
+        M4["X.509 Cryptographic Certificate Verifier"]
+        M5["Review NLP & SMS Smishing Classifier (TF-IDF + LR)"]
+        M6["Visual Brand & Icon Phishing Similarity"]
+        M7["Screenshot Forensic Audit Engine"]
+        M8["Live Play Store Scraper & Telemetry Engine"]
+    end
+
+    subgraph ML["4. Fusion Engine & ML Ensemble Classification"]
+        FUSION["Feature Vector Fusion Engine (Normalized 0-1)"]
+        MODELS["Soft-Voting Classifier Ensemble<br/>• CatBoost (99.73%)<br/>• LightGBM (99.65%)<br/>• XGBoost (99.61%)<br/>• Random Forest (99.57%)"]
+        XAI["SHAP TreeExplainer & Risk Attribution Breakdown"]
+    end
+
+    subgraph Data["5. Intelligence & Persistence Layer"]
+        LLM["Google Gemini AI (gemini-2.5-flash / SOC Fallback)"]
+        DB[("Dual-Mode Database Engine<br/>• Local / Atlas MongoDB (mongodb://localhost:27017)<br/>• Embedded Local JSON Fallback")]
+    end
+
+    INPUT -->|Ingestion Request| SCAN_ROUTER
+    SCAN_ROUTER --> AUTH
+    SCAN_ROUTER --> SANDBOX
+    SANDBOX --> Modules
+    Modules --> FUSION
+    FUSION --> MODELS
+    MODELS --> XAI
+    XAI --> SCAN_ROUTER
+    SCAN_ROUTER --> DB
+    SCAN_ROUTER --> UI
+    COPILOT_UI --> COP_ROUTER
+    COP_ROUTER --> LLM
+    REP_ROUTER --> DB
+    HIST_UI <-->|Atomic Sync / Batch Purge| SCAN_ROUTER
+```
+
+### Architectural Subsystems & Data Flow
+
+| Layer | Component | Description & Responsibilities |
+|---|---|---|
+| **Presentation** | Next.js 14 & Tailwind CSS | Responsive SOC dashboard featuring a persistent multi-tab workspace, dynamic ROC discrimination curve, real-time telemetry, and synchronized local client storage. |
+| **Gateway** | FastAPI & Uvicorn | Asynchronous REST gateway managing request validation, rate limiting, JWT token verification, and file streaming. |
+| **Sandbox** | Ephemeral Isolation Engine | Enforces the *Zero-Persistence Policy*: temporary APK uploads and downloads are safely unpacked, analyzed, and permanently deleted from disk immediately post-analysis. |
+| **Forensics** | 8 Inspection Modules | Concurrently extracts signals across DEX opcode calls, dangerous permission matrices, disposable developer domains, Mod framework signatures, and visual brand spoofing. |
+| **Fusion & ML** | Ensemble Engine & SHAP | Fuses multi-source metrics into normalized feature vectors, evaluates predictions via CatBoost, LightGBM, XGBoost, and Random Forest, and generates SHAP risk factor attributions. |
+| **AI Copilot** | Google Gemini & SOC Fallback | Context-aware natural language threat interpreter translating technical opcode anomalies and forensic metrics into plain-English security guidance. |
+| **Persistence** | SmartDB (Mongo / Embedded) | Resilient dual-mode database engine connecting to MongoDB if present, or automatically maintaining state using transactional JSON file storage without external dependencies. |
+
+---
+
 ## Prerequisites
 
 Before setting up AppShield AI, ensure you have the following installed:
