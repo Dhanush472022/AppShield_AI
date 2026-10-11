@@ -4,12 +4,12 @@ import { useRouter } from "next/navigation";
 import {
   History, Download, Search, CheckCircle2,
   FileText, BarChart2, ShieldAlert, Shield, ShieldCheck,
-  Play, UploadCloud, Box, Hash, Trash2, RotateCw
+  Play, UploadCloud, Box, Hash, Trash2, RotateCw, CheckSquare
 } from "lucide-react";
 import { Link as LinkIcon } from "lucide-react";
 import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
-import { api, getCurrentScopedEmail, getStoredScans, isRescannablePlayStoreApp, persistScansList, removeStoredScan } from "@/lib/api";
+import { api, getCurrentScopedEmail, getStoredScans, isRescannablePlayStoreApp, persistScansList, removeStoredScan, removeStoredScansBatch } from "@/lib/api";
 import { ScanResult } from "@/lib/types";
 import clsx from "clsx";
 
@@ -328,8 +328,6 @@ export default function ScanHistoryPage() {
   const executeDeleteSingle = async (scanId: string, appName: string) => {
     setIsDeleting(true);
     try {
-      removeStoredScan(scanId);
-      await api.deleteScan(scanId);
       setScans((prev) => prev.filter((s) => s.scan_id !== scanId));
       setSelectedIds((prev) => {
         const next = new Set(prev);
@@ -337,6 +335,7 @@ export default function ScanHistoryPage() {
         return next;
       });
       setItemToDelete(null);
+      await api.deleteScan(scanId);
       setDeleteNotice(`Successfully deleted scan record for "${appName}".`);
     } catch (err: any) {
       alert(err.message || "Failed to delete scan record.");
@@ -349,14 +348,14 @@ export default function ScanHistoryPage() {
     if (!selectedIds.size) return;
     setIsDeleting(true);
     const ids = Array.from(selectedIds);
+    const idSet = new Set(ids);
+    const count = ids.length;
     try {
-      ids.forEach((id) => removeStoredScan(id));
-      await api.deleteScansBatch(ids);
-      setScans((prev) => prev.filter((s) => !selectedIds.has(s.scan_id)));
-      const count = selectedIds.size;
+      setScans((prev) => prev.filter((s) => !idSet.has(s.scan_id)));
       setSelectedIds(new Set());
       setShowBatchConfirm(false);
-      setDeleteNotice(`Successfully deleted ${count} scan dossiers from the database.`);
+      await api.deleteScansBatch(ids);
+      setDeleteNotice(`Successfully deleted ${count} scan ${count === 1 ? "dossier" : "dossiers"} from the database.`);
     } catch (err: any) {
       alert(err.message || "Failed to batch delete records.");
     } finally {
@@ -376,12 +375,12 @@ export default function ScanHistoryPage() {
       const isViewingAll = isAdmin && viewScope === "all";
 
       try {
-        const r = await api.scanHistory(100, isViewingAll);
+        const r = await api.scanHistory(100, isViewingAll, true);
         const fetchedScans: ScanResult[] = r?.scans ?? [];
 
         // If admin and viewing "my", asynchronously query org count for badge
         if (isAdmin && !isViewingAll) {
-          api.scanHistory(100, true).then((allR) => {
+          api.scanHistory(100, true, true).then((allR) => {
             if (allR && Array.isArray(allR.scans)) {
               setTotalOrgScansCount(allR.scans.length);
             }
@@ -414,7 +413,7 @@ export default function ScanHistoryPage() {
 
         const dedupedList = deduplicateLatestScans(combined);
         setScans(dedupedList);
-        persistScansList(dedupedList, activeEmail);
+        persistScansList(combined, activeEmail);
       } catch {
         const fallback = deduplicateLatestScans(getStoredScans(isViewingAll ? "all" : activeEmail));
         setScans(fallback);
@@ -778,6 +777,27 @@ export default function ScanHistoryPage() {
 
                 <button
                   type="button"
+                  onClick={() => {
+                    if (selectedIds.size === filteredScans.length && filteredScans.length > 0) {
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectedIds(new Set(filteredScans.map((s) => s.scan_id)));
+                    }
+                  }}
+                  disabled={!filteredScans.length}
+                  className="h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors disabled:opacity-50"
+                  title="Select all filtered records across all pages"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-slate-500" />
+                  <span>
+                    {selectedIds.size === filteredScans.length && filteredScans.length > 0
+                      ? "Deselect All"
+                      : `Select All (${filteredScans.length})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => exportToCsv(filteredScans)}
                   disabled={!filteredScans.length}
                   className="h-8 px-2.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors disabled:opacity-50"
@@ -791,10 +811,29 @@ export default function ScanHistoryPage() {
 
             {/* Bulk Selection Ribbon */}
             {selectedIds.size > 0 && (
-              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-between text-xs animate-in fade-in">
-                <span className="font-semibold text-rose-900">
-                  {selectedIds.size} {selectedIds.size === 1 ? "record" : "records"} selected for deletion
-                </span>
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs animate-in fade-in">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-rose-900">
+                    {selectedIds.size} {selectedIds.size === 1 ? "record" : "records"} selected for deletion
+                  </span>
+                  {filteredScans.length > paginatedScans.length && selectedIds.size !== filteredScans.length && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allIds = new Set(filteredScans.map((s) => s.scan_id));
+                        setSelectedIds(allIds);
+                      }}
+                      className="text-blue-700 underline font-medium hover:text-blue-900 cursor-pointer ml-1"
+                    >
+                      Select all {filteredScans.length} scans across all pages
+                    </button>
+                  )}
+                  {selectedIds.size === filteredScans.length && filteredScans.length > paginatedScans.length && (
+                    <span className="text-slate-500 font-normal ml-1">
+                      (All {filteredScans.length} scans across all pages selected)
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -803,7 +842,7 @@ export default function ScanHistoryPage() {
                     className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
                   >
                     <Trash2 size={11} />
-                    Delete Selected
+                    Delete Selected ({selectedIds.size})
                   </button>
                   <button
                     type="button"
@@ -824,19 +863,32 @@ export default function ScanHistoryPage() {
                     <th className="py-2.5 px-3 w-8">
                       <input
                         type="checkbox"
-                        checked={paginatedScans.length > 0 && paginatedScans.every((s) => selectedIds.has(s.scan_id))}
+                        checked={
+                          paginatedScans.length > 0 &&
+                          (selectedIds.size === filteredScans.length ||
+                            paginatedScans.every((s) => selectedIds.has(s.scan_id)))
+                        }
                         onChange={(e) => {
                           if (e.target.checked) {
                             const next = new Set(selectedIds);
-                            paginatedScans.forEach((s) => next.add(s.scan_id));
+                            if (paginatedScans.every((s) => selectedIds.has(s.scan_id))) {
+                              filteredScans.forEach((s) => next.add(s.scan_id));
+                            } else {
+                              paginatedScans.forEach((s) => next.add(s.scan_id));
+                            }
                             setSelectedIds(next);
                           } else {
                             const next = new Set(selectedIds);
-                            paginatedScans.forEach((s) => next.delete(s.scan_id));
+                            if (selectedIds.size === filteredScans.length) {
+                              next.clear();
+                            } else {
+                              paginatedScans.forEach((s) => next.delete(s.scan_id));
+                            }
                             setSelectedIds(next);
                           }
                         }}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        title="Toggle selection for current page or all scans"
                       />
                     </th>
                     <th className="py-2.5 px-3">Target Application</th>

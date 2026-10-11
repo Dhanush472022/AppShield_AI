@@ -646,7 +646,12 @@ function getOpenTabIdsStorage(email?: string): string[] {
     const raw = window.localStorage.getItem(key) || window.localStorage.getItem("appshield_open_tab_ids");
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+    const globalRaw = window.localStorage.getItem("appshield_open_tab_ids");
+    if (globalRaw) {
+      const parsed = JSON.parse(globalRaw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch {}
   return [];
@@ -668,11 +673,17 @@ function DashboardContent() {
   const scanIdParam = searchParams.get("scan_id");
   const pkgParam = searchParams.get("pkg");
 
-  // Dynamic Scan State initialized from memory cache or persistent local storage
+  // Dynamic Scan State initialized with preloaded stored scans and memory cache
   const [scans, setScansState] = useState<Record<string, ScanResult>>(() => {
     const initial: Record<string, ScanResult> = { ...lastDashboardScans };
-    if (typeof window !== "undefined" && scanIdParam) {
-      if (!initial[scanIdParam]) {
+    if (typeof window !== "undefined") {
+      const stored = getStoredScans();
+      for (const s of stored) {
+        if (s?.scan_id && !initial[s.scan_id]) {
+          initial[s.scan_id] = s;
+        }
+      }
+      if (scanIdParam && !initial[scanIdParam]) {
         try {
           const raw = window.sessionStorage.getItem(`appshield_scan_${scanIdParam}`)
             || window.sessionStorage.getItem("appshield_last_scan");
@@ -917,46 +928,47 @@ function DashboardContent() {
       const activeEmail = (profile?.email || api.adminEmail() || getCurrentScopedEmail()).trim().toLowerCase();
       const isAdmin = profile?.role === "admin" || profile?.role === "super_admin" || api.adminRole() === "Administrator";
 
-      // If user switched accounts, clear the previous user's in-memory tabs
-      if (lastDashboardUserEmail !== null && lastDashboardUserEmail !== activeEmail) {
-        lastDashboardScans = {};
-        lastDashboardOpenTabIds = [];
-        lastDashboardActiveScanId = null;
-      }
       lastDashboardUserEmail = activeEmail;
 
       const loaded: Record<string, ScanResult> = { ...lastDashboardScans };
       let tabOrder: string[] = [];
 
-      // 1. Restore the user's previously open tabs from localStorage
+      // 1. Restore the user's previously open tabs without dropping existing in-memory tabs
       const savedTabs = getOpenTabIdsStorage(activeEmail);
       if (savedTabs.length > 0) {
-        tabOrder = [...savedTabs];
-      } else if (lastDashboardOpenTabIds.length > 0) {
-        tabOrder = [...lastDashboardOpenTabIds];
+        tabOrder = Array.from(new Set([...tabOrder, ...savedTabs]));
+      }
+      if (lastDashboardOpenTabIds.length > 0) {
+        tabOrder = Array.from(new Set([...tabOrder, ...lastDashboardOpenTabIds]));
       }
 
       // 2. Load all scans from storage into loaded cache without polluting tabOrder
       const stored = getStoredScans(activeEmail);
       for (const s of stored) {
-        if (s.scan_id && !loaded[s.scan_id]) {
+        if (s?.scan_id && !loaded[s.scan_id]) {
+          loaded[s.scan_id] = s;
+        }
+      }
+      const allStored = getStoredScans();
+      for (const s of allStored) {
+        if (s?.scan_id && !loaded[s.scan_id]) {
           loaded[s.scan_id] = s;
         }
       }
 
       // 3. Fetch user's own scans from backend into loaded cache without polluting tabOrder
       try {
-        const historyRes = await api.scanHistory(50, false);
+        const historyRes = await api.scanHistory(100, false);
         if (historyRes && Array.isArray(historyRes.scans)) {
           for (const s of historyRes.scans) {
-            if (s.scan_id) {
+            if (s?.scan_id) {
               loaded[s.scan_id] = s;
             }
           }
         }
       } catch {}
 
-      // 4. If explicit scan_id in URL, ensure it is loaded and placed first in tabOrder
+      // 4. If explicit scan_id in URL, ensure it is loaded and placed first in tabOrder while preserving previous tabs
       if (scanIdParam) {
         if (!loaded[scanIdParam]) {
           try {
@@ -988,12 +1000,23 @@ function DashboardContent() {
         }
       }
 
-      // Cap tabOrder to avoid tab bar bloat if legacy storage had excessive items
-      if (tabOrder.length > 5) {
-        tabOrder = tabOrder.slice(0, 5);
+      // Allow up to 20 tabs with horizontal scrolling
+      if (tabOrder.length > 20) {
+        tabOrder = tabOrder.slice(0, 20);
       }
 
-      // Filter tabOrder to only retain scan IDs that actually exist in loaded
+      // Ensure every tab in tabOrder is present in loaded cache before filtering
+      for (const tid of tabOrder) {
+        if (!loaded[tid]) {
+          try {
+            const raw = typeof window !== "undefined" ? window.sessionStorage.getItem(`appshield_scan_${tid}`) : null;
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && parsed.scan_id === tid) loaded[tid] = parsed;
+            }
+          } catch {}
+        }
+      }
       tabOrder = tabOrder.filter((id) => Boolean(loaded[id]));
 
       // If user had zero open tabs and no scanIdParam, seed with at most ONE recent scan if never set before

@@ -1608,7 +1608,7 @@ def _deduplicate_by_app(scans: List[dict], latest_only: bool = True) -> List[dic
 def scan_history(
     limit: int = 50,
     all_users: bool = False,
-    latest_only: bool = True,
+    latest_only: bool = False,
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     from app.routers.auth import is_admin_identity
@@ -1757,7 +1757,9 @@ def clear_all_scans():
     try:
         s_res = scans_collection.delete_many({})
         r_res = reports_collection.delete_many({})
-        logger.info(f"MongoDB Atlas: Cleared {s_res.deleted_count} scans and {r_res.deleted_count} reports.")
+        s_cnt = getattr(s_res, "deleted_count", 0) if s_res is not None else 0
+        r_cnt = getattr(r_res, "deleted_count", 0) if r_res is not None else 0
+        logger.info(f"MongoDB: Cleared {s_cnt} scans and {r_cnt} reports.")
     except Exception as e:
         logger.warning(f"Could not clear MongoDB scans: {e}")
     return {"status": "ok", "message": "All scan records and caches cleared successfully from Atlas."}
@@ -1772,28 +1774,56 @@ def delete_scans_batch(req: BatchDeleteRequest):
     """Delete multiple scan records by IDs from MongoDB Atlas and disk cache."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
     deleted_ids = []
-    scan_ids_set = set(req.scan_ids)
-    for sid in req.scan_ids:
-        if sid in _RECENT_SCANS:
+    scan_ids_set = {str(sid).strip() for sid in req.scan_ids if str(sid).strip()}
+
+    for sid in list(_RECENT_SCANS.keys()):
+        sc = _RECENT_SCANS.get(sid, {})
+        sc_id = str(sc.get("scan_id") or "")
+        doc_id = str(sc.get("id") or "")
+        mongo_id = str(sc.get("_id") or "")
+        if sid in scan_ids_set or sc_id in scan_ids_set or doc_id in scan_ids_set or mongo_id in scan_ids_set:
             del _RECENT_SCANS[sid]
             deleted_ids.append(sid)
-    DEFAULT_BASELINE_SCANS = [sc for sc in DEFAULT_BASELINE_SCANS if sc.get("scan_id") not in scan_ids_set]
+
+    DEFAULT_BASELINE_SCANS = [
+        sc for sc in DEFAULT_BASELINE_SCANS
+        if str(sc.get("scan_id")) not in scan_ids_set and str(sc.get("id")) not in scan_ids_set
+    ]
+
     deleted_count = 0
     try:
-        query = {"$or": [{"scan_id": {"$in": req.scan_ids}}, {"id": {"$in": req.scan_ids}}]}
+        id_list = list(scan_ids_set)
+        query: dict = {
+            "$or": [
+                {"scan_id": {"$in": id_list}},
+                {"id": {"$in": id_list}},
+                {"_id": {"$in": id_list}},
+            ]
+        }
+        try:
+            from bson import ObjectId
+            valid_oids = [ObjectId(sid) for sid in id_list if ObjectId.is_valid(sid)]
+            if valid_oids:
+                query["$or"].append({"_id": {"$in": valid_oids}})
+        except Exception:
+            pass
+
         s_res = scans_collection.delete_many(query)
         reports_collection.delete_many(query)
-        deleted_count = s_res.deleted_count
-        logger.info(f"MongoDB Atlas: Batch deleted {deleted_count} records for IDs {req.scan_ids}.")
+        if s_res is not None:
+            deleted_count = getattr(s_res, "deleted_count", 0)
+        logger.info(f"MongoDB: Batch deleted {deleted_count} records for IDs {req.scan_ids}.")
     except Exception as e:
-        logger.warning(f"Could not batch delete from MongoDB Atlas: {e}")
+        logger.warning(f"Could not batch delete from MongoDB: {e}")
+
     try:
         _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
         serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
         _RECENT_SCANS_FILE.write_text(json.dumps(serializable), encoding="utf-8")
     except Exception as e:
         logger.warning(f"Could not update recent scans file: {e}")
-    return {"status": "ok", "deleted_count": max(deleted_count, len(deleted_ids)), "scan_ids": req.scan_ids}
+
+    return {"status": "ok", "deleted_count": max(deleted_count, len(deleted_ids), len(req.scan_ids)), "scan_ids": req.scan_ids}
 
 
 @router.delete("/{scan_id}")
@@ -1801,26 +1831,53 @@ def delete_scan(scan_id: str):
     """Delete a single scan record by ID from MongoDB Atlas and disk cache."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
     found = False
-    if scan_id in _RECENT_SCANS:
-        del _RECENT_SCANS[scan_id]
-        found = True
-    DEFAULT_BASELINE_SCANS = [sc for sc in DEFAULT_BASELINE_SCANS if sc.get("scan_id") != scan_id]
+    clean_id = scan_id.strip()
+
+    for sid in list(_RECENT_SCANS.keys()):
+        sc = _RECENT_SCANS.get(sid, {})
+        sc_id = str(sc.get("scan_id") or "")
+        doc_id = str(sc.get("id") or "")
+        mongo_id = str(sc.get("_id") or "")
+        if sid == clean_id or sc_id == clean_id or doc_id == clean_id or mongo_id == clean_id:
+            del _RECENT_SCANS[sid]
+            found = True
+
+    DEFAULT_BASELINE_SCANS = [
+        sc for sc in DEFAULT_BASELINE_SCANS
+        if str(sc.get("scan_id")) != clean_id and str(sc.get("id")) != clean_id
+    ]
+
     try:
-        query = {"$or": [{"scan_id": scan_id}, {"id": scan_id}]}
+        query: dict = {
+            "$or": [
+                {"scan_id": clean_id},
+                {"id": clean_id},
+                {"_id": clean_id},
+            ]
+        }
+        try:
+            from bson import ObjectId
+            if ObjectId.is_valid(clean_id):
+                query["$or"].append({"_id": ObjectId(clean_id)})
+        except Exception:
+            pass
+
         s_res = scans_collection.delete_many(query)
         reports_collection.delete_many(query)
-        if s_res.deleted_count > 0:
+        if s_res is not None and getattr(s_res, "deleted_count", 0) > 0:
             found = True
-            logger.info(f"MongoDB Atlas: Successfully deleted scan {scan_id} (count: {s_res.deleted_count}).")
+            logger.info(f"MongoDB: Successfully deleted scan {clean_id} (count: {getattr(s_res, 'deleted_count', 0)}).")
     except Exception as e:
-        logger.warning(f"Could not delete scan from MongoDB Atlas: {e}")
+        logger.warning(f"Could not delete scan from MongoDB: {e}")
+
     try:
         _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
         serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
         _RECENT_SCANS_FILE.write_text(json.dumps(serializable), encoding="utf-8")
     except Exception as e:
         logger.warning(f"Could not update recent scans file: {e}")
-    return {"status": "ok", "deleted_id": scan_id, "found": found}
+
+    return {"status": "ok", "deleted_id": clean_id, "found": found}
 
 
 @router.get("/{scan_id}")

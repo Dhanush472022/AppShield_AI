@@ -228,6 +228,23 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
         }
       }
     } catch {}
+
+    // Fallback: if user bucket is empty, inspect legacy history key
+    if (scansMap.size === 0) {
+      try {
+        const rawHistory = window.localStorage.getItem("appshield_scans_history");
+        if (rawHistory) {
+          const parsed = JSON.parse(rawHistory);
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (item && item.scan_id) {
+                scansMap.set(item.scan_id, item);
+              }
+            }
+          }
+        }
+      } catch {}
+    }
   }
 
   const allScans = Array.from(scansMap.values());
@@ -316,19 +333,64 @@ export function persistScansList(scans: ScanResult[], targetEmail?: string) {
   } catch {}
 }
 
-export function removeStoredScan(scanId: string, targetEmail?: string) {
-  if (typeof window === "undefined" || !scanId) return;
-  const activeEmail = (targetEmail || getCurrentScopedEmail()).trim().toLowerCase();
+export function removeStoredScansBatch(scanIds: string[], targetEmail?: string) {
+  if (typeof window === "undefined" || !scanIds || scanIds.length === 0) return;
+  const idSet = new Set(scanIds.map((id) => String(id).trim()));
 
   try {
-    window.sessionStorage.removeItem(`appshield_scan_${scanId}`);
-    const key = getUserStorageKey(activeEmail);
-    const existing = getStoredScans(activeEmail);
-    const remaining = existing.filter((s) => s.scan_id !== scanId);
-    window.localStorage.setItem(key, JSON.stringify(remaining));
+    for (const sid of idSet) {
+      window.sessionStorage.removeItem(`appshield_scan_${sid}`);
+    }
+    const lastScanRaw = window.sessionStorage.getItem("appshield_last_scan");
+    if (lastScanRaw) {
+      try {
+        const lastScan = JSON.parse(lastScanRaw);
+        if (lastScan?.scan_id && idSet.has(String(lastScan.scan_id).trim())) {
+          window.sessionStorage.removeItem("appshield_last_scan");
+        }
+      } catch {}
+    }
 
-    window.dispatchEvent(new Event("appshield_scans_updated"));
+    const keysToCheck: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k) keysToCheck.push(k);
+    }
+
+    for (const k of keysToCheck) {
+      if (k.startsWith("appshield_scans_") || k === "appshield_scans_history") {
+        try {
+          const raw = window.localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const remaining = parsed.filter((s) => !s?.scan_id || !idSet.has(String(s.scan_id).trim()));
+              window.localStorage.setItem(k, JSON.stringify(remaining));
+            }
+          }
+        } catch {}
+      } else if (k.startsWith("appshield_open_tabs_") || k === "appshield_open_tab_ids") {
+        try {
+          const raw = window.localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const remaining = parsed.filter((tabId) => !idSet.has(String(tabId).trim()));
+              window.localStorage.setItem(k, JSON.stringify(remaining));
+            }
+          }
+        } catch {}
+      }
+    }
   } catch {}
+}
+
+export function removeStoredScan(scanId: string, targetEmail?: string) {
+  if (!scanId) return;
+  removeStoredScansBatch([scanId], targetEmail);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("appshield_scans_updated"));
+  }
 }
 
 export function clearUserSessionScans(targetEmail?: string) {
@@ -837,39 +899,65 @@ export const api = {
     throw new Error(`Scan ${scanId} not found`);
   },
   deleteScan: async (scanId: string) => {
-    removeStoredScan(scanId);
+    invalidateApiCache();
+    removeStoredScansBatch([scanId]);
     try {
       await request(`/api/scan/${scanId}`, { method: "DELETE" });
-    } catch {}
-    invalidateApiCache("scanHistory");
+    } catch (err) {
+      console.warn("Backend delete scan error:", err);
+    }
+    invalidateApiCache();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return { status: "ok" };
   },
   deleteScansBatch: async (scanIds: string[]) => {
-    for (const id of scanIds) {
-      removeStoredScan(id);
-    }
+    invalidateApiCache();
+    removeStoredScansBatch(scanIds);
     try {
       await request("/api/scan/delete-batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scan_ids: scanIds }),
       });
-    } catch {}
-    invalidateApiCache("scanHistory");
+    } catch (err) {
+      console.warn("Backend batch delete error:", err);
+    }
+    invalidateApiCache();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }
     return { status: "ok" };
   },
   clearScanHistory: async () => {
+    invalidateApiCache();
     try {
       await request("/api/scan/history", { method: "DELETE" });
-    } catch {}
+    } catch (err) {
+      console.warn("Backend clear history error:", err);
+    }
+    if (typeof window !== "undefined") {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith("appshield_scans_") ||
+            k.startsWith("appshield_open_tabs_") ||
+            k === "appshield_scans_history" ||
+            k === "appshield_open_tab_ids")
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        window.localStorage.removeItem(k);
+      }
+      window.sessionStorage.removeItem("appshield_last_scan");
+    }
     clearUserSessionScans();
-    invalidateApiCache("scanHistory");
+    invalidateApiCache();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
     }

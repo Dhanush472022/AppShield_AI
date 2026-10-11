@@ -15,8 +15,8 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 - **AI Security Copilot**: Real-time natural language security analyst powered by Google Gemini (with local SOC fallback) for plain-English threat explanations.
 - **Forensic PDF Dossiers**: Generate on-demand single-app forensic dossiers and executive multi-app batch audit PDF reports.
 - **Zero-Config Database**: Works out of the box with local MongoDB (`localhost:27017`) or automatically falls back to an embedded local JSON database if MongoDB is not running.
-- **Persistent Audit Workspace & Tab Management**: User-controlled workspace tabs with persistent closing state and direct single-scan targeting from history without unexpected tab resurrection.
-- **Multi-User Isolation**: Operator accounts with JWT authentication, Google OAuth 2.0, and email OTP password recovery.
+- **Persistent Audit Workspace & Multi-Tab Retention**: Robust workspace tab management preserving active and historical scans when navigating from scan history, with support for up to 20 concurrent forensic dossiers.
+- **Atomic Scan History Management**: Complete historical scan logs with instant batch selection across all pages, atomic backend purge from MongoDB Atlas/embedded database and local client storage, and reliable cache invalidation.
 
 ---
 

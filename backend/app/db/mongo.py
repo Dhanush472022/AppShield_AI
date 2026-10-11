@@ -41,15 +41,22 @@ def _doc_matches(doc: dict, query: Optional[dict]) -> bool:
         if k in ("$or", "$and"):
             continue
         val = doc.get(k)
+        if val is None and k in ("scan_id", "id", "_id"):
+            val = doc.get("scan_id") or doc.get("id") or doc.get("_id")
         if isinstance(v, dict):
-            if "$nin" in v and val in v["$nin"]:
-                return False
-            if "$in" in v and val not in v["$in"]:
-                return False
-            if "$ne" in v and val == v["$ne"]:
-                return False
+            if "$nin" in v:
+                str_nin = {str(x) for x in v["$nin"]}
+                if val in v["$nin"] or str(val) in str_nin:
+                    return False
+            if "$in" in v:
+                str_in = {str(x) for x in v["$in"]}
+                if val not in v["$in"] and str(val) not in str_in:
+                    return False
+            if "$ne" in v:
+                if val == v["$ne"] or str(val) == str(v["$ne"]):
+                    return False
         else:
-            if val != v:
+            if val != v and str(val) != str(v):
                 return False
     return True
 
@@ -207,20 +214,36 @@ class LocalFileCollection:
             self.insert_one(d)
 
     def delete_one(self, filter: dict):
+        count = 0
         for doc_id, doc in list(self._data.items()):
             if _doc_matches(doc, filter):
                 del self._data[doc_id]
+                count = 1
                 self._save()
-                return
+                break
+
+        class _DeleteResult:
+            deleted_count = count
+            acknowledged = True
+
+        return _DeleteResult()
 
     def delete_many(self, filter: Optional[dict] = None):
         if not filter:
+            count = len(self._data)
             self._data.clear()
         else:
-            for doc_id, doc in list(self._data.items()):
-                if _doc_matches(doc, filter):
-                    del self._data[doc_id]
+            to_del = [doc_id for doc_id, doc in list(self._data.items()) if _doc_matches(doc, filter)]
+            for doc_id in to_del:
+                del self._data[doc_id]
+            count = len(to_del)
         self._save()
+
+        class _DeleteResult:
+            deleted_count = count
+            acknowledged = True
+
+        return _DeleteResult()
 
     def count_documents(self, filter: Optional[dict] = None) -> int:
         if not filter:
