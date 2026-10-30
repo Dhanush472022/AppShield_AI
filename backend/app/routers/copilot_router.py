@@ -2,10 +2,8 @@
 AI Security Copilot Router — powers the conversational threat analysis command center.
 Supports Google Gemini with resilient model auto-resolution and graceful fallback.
 """
-import os
 import re
 import json
-import time
 import asyncio
 import logging
 from typing import Optional, Dict, Any
@@ -19,7 +17,6 @@ from app.db.mongo import scans_collection
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/copilot", tags=["copilot"])
 
-_gemini_model_instance = None
 _configured_gemini = False
 
 def _generate_with_gemini(prompt_full: str, requested_model: Optional[str] = None) -> Optional[str]:
@@ -34,7 +31,7 @@ def _generate_with_gemini(prompt_full: str, requested_model: Optional[str] = Non
         import google.generativeai as genai
         global _configured_gemini
         if not _configured_gemini:
-            genai.configure(api_key=api_key)
+            genai.configure(api_key=api_key)  # type: ignore
             _configured_gemini = True
             
         candidates = []
@@ -58,7 +55,7 @@ def _generate_with_gemini(prompt_full: str, requested_model: Optional[str] = Non
         
         for cand in dedup_candidates:
             try:
-                model = genai.GenerativeModel(cand)
+                model = genai.GenerativeModel(cand)  # type: ignore
                 response = model.generate_content(prompt_full)
                 if response and response.text:
                     logger.info(f"Gemini Copilot response generated successfully using {cand}.")
@@ -82,9 +79,9 @@ def get_gemini_client(requested_model: Optional[str] = None):
         import google.generativeai as genai
         global _configured_gemini
         if not _configured_gemini:
-            genai.configure(api_key=api_key)
+            genai.configure(api_key=api_key)  # type: ignore
             _configured_gemini = True
-        return genai.GenerativeModel(settings.GEMINI_MODEL or "gemini-3.5-flash")
+        return genai.GenerativeModel(settings.GEMINI_MODEL or "gemini-3.5-flash")  # type: ignore
     except Exception:
         return None
 
@@ -480,8 +477,24 @@ async def chat_copilot(
                 {"step": 2, "title": "Retrieved historical scan records & threat intel...", "status": "completed", "time": "Just now"},
                 {"step": 3, "title": "Compiled multi-engine classification results...", "status": "completed", "time": "Just now"},
             ]
-            scan_res = await asyncio.to_thread(scan.scan_by_hash, sha256=target, model_name=ml_model_to_use, current_user=user_dict)
-            
+            try:
+                scan_res = await asyncio.to_thread(scan.scan_by_hash, sha256=target, model_name=ml_model_to_use, current_user=user_dict)
+            except Exception as e:
+                logger.warning(f"scan_by_hash failed ({e})")
+                scan_res = None
+
+        if not scan_res or not isinstance(scan_res, dict):
+            return {
+                "reply": f"Could not find or complete automated scan for target `{target}`. Please verify the link, hash, or upload the APK file directly.",
+                "scan_result": None,
+                "steps": steps,
+                "intent": intent["type"],
+                "suggestions": [
+                    "How do I upload an APK?",
+                    "Check a Google Play link",
+                ],
+            }
+
         app_name = scan_res.get("app_name", target)
         raw_score = scan_res.get("overall_risk_score", 0)
         score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0

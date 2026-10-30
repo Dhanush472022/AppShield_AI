@@ -59,8 +59,9 @@ def analyze_metadata(metadata: Dict) -> Dict:
         risk += 0.15
         reasons.append("App has significant install base but no version history — possible spoofed metadata.")
 
-    size_mb = metadata.get("size_mb") if metadata.get("size_mb") is not None else 20
-    if size_mb < 1:
+    raw_size = metadata.get("size_mb")
+    size_mb = float(raw_size) if isinstance(raw_size, (int, float)) else 20.0
+    if size_mb < 1.0:
         risk += 0.15
         reasons.append("App size is unusually small for its declared functionality.")
 

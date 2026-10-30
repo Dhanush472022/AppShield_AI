@@ -111,10 +111,14 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
     risk = 0.0
     reasons = []
 
+    pkg_cache = _PACKAGE_REGISTRY_CACHE or {}
+    mal_cache = _MALICIOUS_CACHE or {}
+    trust_cache = _TRUSTED_CACHE or {}
+
     # 1. Package Name Impersonation / Cloned App Verification
     clean_pkg = str(package_name or "").strip().lower()
-    if clean_pkg and clean_pkg in (_PACKAGE_REGISTRY_CACHE or {}):
-        expected_fp = _PACKAGE_REGISTRY_CACHE[clean_pkg]
+    if clean_pkg and clean_pkg in pkg_cache:
+        expected_fp = pkg_cache[clean_pkg]
         if fingerprint and fingerprint != expected_fp:
             # High risk: App declares e.g. com.whatsapp but has an unauthorized signature
             return {
@@ -129,20 +133,20 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
             }
 
     # 2. Check known malicious / modding fingerprints
-    if fingerprint in (_MALICIOUS_CACHE or {}):
-        mal_info = _MALICIOUS_CACHE[fingerprint]
+    if fingerprint and fingerprint in mal_cache:
+        mal_info = mal_cache[fingerprint]
         return {
             "module": "certificate_analysis",
             "score": 0.95,
             "is_debug_cert": True,
             "reasons": [
-                f"Flagged by Malicious Certificate Registry ({mal_info['category']}): {mal_info['description']}."
+                f"Flagged by Malicious Certificate Registry ({mal_info.get('category', 'Malicious')}): {mal_info.get('description', 'Known malicious certificate')}."
             ],
         }
 
     # 3. Check known trusted fingerprints
-    if fingerprint in (_TRUSTED_CACHE or {}):
-        publisher_name = _TRUSTED_CACHE[fingerprint]
+    if fingerprint and fingerprint in trust_cache:
+        publisher_name = trust_cache[fingerprint]
         return {
             "module": "certificate_analysis",
             "score": 0.02,

@@ -4,7 +4,7 @@ Compares submitted screenshots against a trusted-screenshot reference set to
 detect cloned UI, phishing screens, or fake login pages using perceptual
 hashing (swap for a fine-tuned CNN/CLIP classifier in production).
 """
-from typing import Dict, List
+from typing import Dict, List, Optional
 import io
 import cv2
 import numpy as np
@@ -28,7 +28,7 @@ def get_phash(image_bytes: bytes) -> str:
         # Resize to 32x32 for pHash
         img_resized = cv2.resize(img_np, (32, 32), interpolation=cv2.INTER_AREA)
         # Compute DCT
-        dct = cv2.dct(np.float32(img_resized))
+        dct = cv2.dct(np.float32(img_resized))  # type: ignore
         # Take top-left 8x8 coefficients
         dct_low = dct[:8, :8]
         # Compute median
@@ -73,7 +73,7 @@ def load_trusted_screenshot_db() -> List[str]:
 _trusted_hashes = None
 
 
-def analyze_screenshots(screenshots: List[bytes], trusted_hashes: List[str] = None) -> Dict:
+def analyze_screenshots(screenshots: List[bytes], trusted_hashes: Optional[List[str]] = None) -> Dict:
     global _trusted_hashes
     if trusted_hashes is None:
         if _trusted_hashes is None:

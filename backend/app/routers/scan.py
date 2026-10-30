@@ -40,6 +40,7 @@ try:
     ANDROGUARD_AVAILABLE = True
 except ImportError:
     ANDROGUARD_AVAILABLE = False
+    APK = None  # type: ignore
 
 
 def _image_data_url(image_bytes: Optional[bytes]) -> Optional[str]:
@@ -383,7 +384,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
     """
     Parse an APK file using Androguard and extract manifest data & DEX API flags in milliseconds.
     """
-    if not ANDROGUARD_AVAILABLE:
+    if not ANDROGUARD_AVAILABLE or APK is None:
         raise HTTPException(status_code=500, detail="Androguard not available")
     
     # Silence verbose internal Androguard dimension/attribute logging
@@ -896,7 +897,7 @@ def run_pipeline(
             "android.permission.WRITE_SETTINGS": "Modify System Settings",
         }
         friendly_items = [
-            FRIENDLY_NAMES.get(p, p.split(".")[-1].replace("_", " ").title())
+            FRIENDLY_NAMES.get(p) or p.split(".")[-1].replace("_", " ").title()
             for p in combined_dangerous
         ]
         top_perms_summary = ", ".join(friendly_items[:3])
@@ -1430,7 +1431,7 @@ async def rescan_scan_dossier(
 
     # Fetch fresh Play Store metadata for the genuine store app
     try:
-        scraped = fetch_play_store_metadata(play_url or pkg)
+        scraped = fetch_play_store_metadata(str(play_url or pkg))
     except Exception as exc:
         raise HTTPException(
             status_code=400,
@@ -1459,7 +1460,12 @@ async def rescan_scan_dossier(
 
 
 @router.post("/hash")
-def scan_by_hash(sha256: str = Form(...)):
+def scan_by_hash(
+    sha256: str = Form(...),
+    model_name: Optional[str] = Form(None),
+    enabled_modules: Optional[str] = Form(None),
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
     for sc in _RECENT_SCANS.values():
         if sc.get("apk_sha256") == sha256:
             return sc
@@ -1515,7 +1521,7 @@ async def scan_batch(
                     "manifest_data": {},
                     "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
                 }
-                res = run_pipeline(collected, req.model_name, current_user)
+                res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
                 res["batch_id"] = batch_id
                 results.append(res)
             elif item.input_type == "play_url":
@@ -1537,7 +1543,7 @@ async def scan_batch(
                     "manifest_data": {},
                     "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
                 }
-                res = run_pipeline(collected, req.model_name, current_user)
+                res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
                 res["batch_id"] = batch_id
                 results.append(res)
             elif item.input_type == "apk_url":
@@ -1563,7 +1569,7 @@ async def scan_batch(
                         "app_icon": _image_data_url(icon_bytes),
                         "apk_sha256": apk_sha256,
                     }
-                    res = run_pipeline(collected, req.model_name, current_user)
+                    res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
                     res["batch_id"] = batch_id
                     results.append(res)
                 finally:
