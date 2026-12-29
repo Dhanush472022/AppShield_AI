@@ -64,3 +64,7 @@ datasets/*/processed/*
 scratch/
 backend/scratch/
 backend/frontend/
+
+# Local AI Assistant Rules
+.agents/
+AGENTS.md
