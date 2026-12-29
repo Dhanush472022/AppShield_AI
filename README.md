@@ -1,256 +1,242 @@
 # AppShield AI — Fraudulent Android App Detection Platform
 
-AppShield AI is an intelligent Android application security and fraud-risk analysis platform. It analyzes mobile applications across multiple forensic layers—including static DEX bytecode, Android permissions, cryptographic certificates, Play Store telemetry, and visual metadata—using a high-accuracy Random Forest classifier (150 bagged decision trees) and an interactive AI Security Copilot.
+AppShield AI is an Android application security and fraud-risk analysis platform. It inspects mobile applications across 8 forensic layers—static DEX bytecode, Android permissions, X.509 certificates, Play Store telemetry, fake-review NLP, developer reputation, visual icon similarity, and screenshot phishing checks—using a 150-tree Random Forest classifier (`99.65%` accuracy/F1, `0.9994` ROC-AUC) and a Gemini-powered AI Security Copilot.
 
 ---
 
 ## Key Features
 
-- **Multi-Vector Scanning**: Audit applications via Google Play Store URL, direct APK download link (with sleek real-time telemetry badge), local APK upload, Android package name, or SHA-256 hash.
-- **Live Google Play Store Search & Autocomplete**: Real-time keyword and app title suggestions (`GET /api/scan/search-playstore`) with in-memory TTL caching (<5ms response) and automatic natural app name resolution—enabling instant scanning without requiring users to manually look up Android package identifiers (`com.*.*`).
-- **8-Layer Forensic Inspection**: Evaluates Android permissions (29.3k benchmark matrix), Dalvik/DEX system calls, Abuse.ch URLhaus active C2 endpoints, cryptographic certificate fingerprints, burner/disposable email detection (9,200+ domain blocklist), SMS smishing NLP, and developer reputation.
-- **High-Precision Random Forest Engine**: Authoritative bagging ensemble of 150 decision trees (`max_depth=12`) delivering **99.65% Accuracy/F1 score**, **0.9994 ROC-AUC**, and microsecond-level (**53 µs**) inference without heavy runtime dependencies.
-- **Instant Risk Attribution**: Native microsecond feature attribution and risk-factor breakdown without heavy C++ runtime dependencies.
-- **High-Performance Modular UI**: Decoupled, `React.memo`-isolated forensic components ensuring zero UI lag during real-time typing, tab switching, and multi-dossier navigation.
-- **Concurrent Forensic Pipeline & GZip Acceleration**: Parallel multi-threaded execution across all 8 forensic inspection engines via worker thread pools, paired with automated GZip payload compression (~85% transfer size reduction) and compound database indexing for sub-second dossier rendering.
-- **Dynamic ROC & Telemetry**: Interactive ROC discrimination curve with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ calibrated to the active ML model.
-- **Ephemeral Sandbox & Threat Isolation**: Unofficial and sideloaded APK binaries are safely parsed in an isolated sandbox and automatically purged after extraction to prevent malware retention on the host system.
-- **Play Store Re-Scan Pipeline**: On-demand re-scanning is exclusively supported for official Google Play Store applications via live store telemetry, preserving immutable forensic integrity for purged off-store binaries (`Sandbox Purged`).
-- **AI Security Copilot**: Real-time natural language security analyst powered by Google Gemini (with local SOC fallback) for plain-English threat explanations.
-- **Forensic PDF Dossiers**: Generate on-demand single-app forensic dossiers and executive multi-app batch audit PDF reports.
-- **Zero-Config Database**: Works out of the box with local MongoDB (`localhost:27017`) or automatically falls back to an embedded local JSON database if MongoDB is not running.
-- **Persistent Audit Workspace & Multi-Tab Retention**: Robust workspace tab management preserving active and historical scans when navigating from scan history, with support for up to 20 concurrent forensic dossiers.
-- **Atomic Scan History Management**: Complete historical scan logs with instant batch selection across all pages, atomic backend purge from MongoDB Atlas/embedded database and local client storage, and reliable cache invalidation.
+- **Multi-Vector Scanning**: Analyze apps from a Google Play Store URL, direct APK download link (with live download progress tracking), local `.apk` upload, Android package name, or SHA-256 hash.
+- **Customizable Forensic Scan Scope**: Choose between **Full** (all 8 engines), **Quick**, or **Custom** scan modes—disabled engines are genuinely skipped during execution instead of being treated as zero-risk inputs.
+- **8-Layer Concurrent Forensic Pipeline**: Runs in parallel across worker threads with GZip payload compression (~85% transfer size reduction):
+  1. **Permission Analysis** — 29.3k benchmark matrix with game/app normalization and deduplication
+  2. **Static DEX Bytecode Analysis** — Androguard parsing, suspicious API calls, mod framework detection, and Abuse.ch URLhaus C2 feed matching
+  3. **Developer Reputation** — disposable email blocklist (9,200+ domains), publisher signals, and rating telemetry
+  4. **X.509 Certificate Integrity** — APK signing certificate inspection and Google Play signing verification
+  5. **Review Sentiment & Fake-Review NLP** — TF-IDF + Logistic Regression classifier (lazy-loaded)
+  6. **Visual Icon & Brand Clone Similarity** — 648-D multimodal fingerprint (dHash, pHash DCT, HSV histogram, Sobel gradient) using `Pillow` + `NumPy`
+  7. **Screenshot UI Inspection** — 64-bit DCT perceptual hashing to catch cloned/phishing UI templates
+  8. **Metadata & Store Telemetry** — version history, install count, category, and release signals
+- **Random Forest Classifier & Risk Attribution**: 150 bagged decision trees (`max_depth=12`, trained on 12,810 labeled samples with an 80/20 stratified split) delivering **99.65% accuracy/F1**, **0.9994 ROC-AUC**, and **~53 µs** inference latency, paired with feature-level risk attribution and an interactive ROC curve.
+- **Smart Google Play Store Search**: Concurrent `US` + `IN` store search with flagship alias/typo resolution, DOM hero `appId` recovery, relevance reranking, and 5-minute in-memory TTL caching (instant on cache hits; ~1s cold live lookups).
+- **Reliable Embedded App Icons**: Downloaded Play Store and APK icons are compressed server-side to compact `128×128` WebP data URLs (e.g., ~276 KB PNG → ~8.9 KB base64) with MIME sniffing fallback, paired with `referrerPolicy="no-referrer"` to prevent Google Play CDN `429` blocks.
+- **AI Security Copilot**: Direct keep-alive `httpx` client calling the Google Gemini REST API (thinking disabled for ~1.1–1.7s live replies, plus a 60s standalone cache and local SOC heuristic fallback). Supports direct app links inside chat with live APK download progress and automatic dashboard dossier display.
+- **Authentication, Security & Per-User Isolation**:
+  - Stdlib PBKDF2-SHA256 password hashing and HS256 JWT authentication (zero `passlib`/`python-jose` dependency overhead)
+  - Brute-force login rate limiting (`429` + `Retry-After`)
+  - Optional Google OAuth 2.0 with signed CSRF `state` verification and single-use authorization code exchange
+  - Multi-step OTP password reset with attempt lockout and single-use reset token (`jti`) replay protection
+  - Strict per-user data isolation across scan history, dossier access, rescans, deletions, and PDF exports
+  - Ephemeral APK sandbox (**Zero-Persistence Policy**) and SSRF protection blocking private, loopback, link-local metadata, and `file://` targets
+- **Forensic PDF Dossiers**: On-demand single-app forensic dossiers and executive multi-app batch PDF reports via ReportLab.
+- **Dual-Mode Storage**: Zero-config embedded local JSON database (`MONGO_URL=local`) or seamless connection to local/Atlas MongoDB with automatic fallback.
+- **Multi-Tab Workspace & Scan History**: Up to 20 concurrent forensic dossier tabs, Play Store-only on-demand re-scanning, and atomic batch scan deletion.
 
 ---
 
 ## Tech Stack
 
-- **Frontend**: Next.js 14 (App Router), TypeScript, Tailwind CSS, Lucide Icons (Modular memoized architecture)
-- **Backend**: FastAPI (Python 3.10+), Uvicorn, HTTPX, Pillow, ReportLab, Androguard (stdlib PBKDF2-SHA256 & HS256 JWT auth; minimal 14-package runtime)
-- **Machine Learning**: Scikit-Learn (Random Forest 150 Trees, Bagging Architecture), Joblib, NumPy (`pandas` separated to `backend/requirements-train.txt` for offline training)
-- **Database**: Dual-mode embedded Local JSON file database with seamless MongoDB (Local/Atlas) auto-switching
-- **AI Engine**: Google Gemini REST API (`gemini-3-flash-preview` default via persistent `httpx` client) + Local SOC heuristic engine
+- **Frontend**: Next.js 14 (App Router), React 18, TypeScript, Tailwind CSS, Lucide Icons, `clsx` (5 runtime packages)
+- **Backend**: FastAPI, Uvicorn, Pydantic Settings, HTTPX, Pillow, ReportLab, Androguard, `google-play-scraper` (minimal **14-package** runtime in `backend/requirements.txt`; stdlib auth & `.env` helpers)
+- **Machine Learning**: Scikit-Learn (150-tree Random Forest + TF-IDF/Logistic Regression), NumPy, Joblib (`pandas` and `requests` isolated in `backend/requirements-train.txt` for offline training)
+- **Database**: Dual-mode embedded local JSON store or MongoDB (Local/Atlas via PyMongo)
+- **AI Engine**: Google Gemini REST API (default `gemini-2.5-flash`; configurable via `GEMINI_MODEL`, e.g., `gemini-3-flash-preview`) + local SOC heuristic fallback
 
 ---
 
 ## System Architecture
 
-AppShield AI follows a decoupled, micro-modular architecture designed for high-throughput forensic analysis, real-time threat intelligence, and zero persistence of untrusted binaries.
-
 ```mermaid
 flowchart TD
     subgraph Client["1. Client Presentation Layer (Next.js 14 / TypeScript)"]
-        UI["Multi-Tab Forensic Workspace (Up to 20 Dossiers)"]
-        INPUT["Multi-Vector Ingestion (Play URL / APK / Package / Hash)"]
-        COPILOT_UI["Interactive AI Copilot Dock (Live Context)"]
-        HIST_UI["Atomic Scan History & Batch Management"]
+        UI["Multi-Tab Forensic Workspace (/dashboard)"]
+        SCAN_UI["New Scan & Scope Selector (/new-scan)"]
+        HIST_UI["Scan History & Batch Purge (/scan-history)"]
+        AUTH_UI["Auth & OTP Recovery (/login)"]
+        SETTINGS_UI["Settings & Storage (/settings)"]
     end
 
-    subgraph Gateway["2. API Gateway & Routing (FastAPI / Python 3.10+)"]
-        AUTH["JWT Authentication & RBAC Engine"]
-        SANDBOX["Ephemeral Sandbox (Zero-Persistence Policy)"]
+    subgraph Gateway["2. FastAPI Gateway & Security Layer (Python 3.10+)"]
+        AUTH["Stdlib PBKDF2-SHA256 & HS256 JWT + OAuth2 + OTP"]
+        SANDBOX["SSRF Guard & Ephemeral APK Sandbox"]
         SCAN_ROUTER["Forensic Pipeline Orchestrator (/api/scan)"]
-        COP_ROUTER["Copilot Intelligence Router (/api/copilot)"]
-        REP_ROUTER["ReportLab PDF Dossier Engine (/api/reports)"]
+        COP_ROUTER["AI Copilot Router (/api/copilot)"]
+        REP_ROUTER["ReportLab PDF Engine (/api/reports)"]
+        META_ROUTER["Models & Datasets Routers (/api/models, /api/datasets)"]
     end
 
-    subgraph Modules["3. 8-Layer Forensic Inspection Subsystems"]
-        M1["Permission Matrix Analyzer (29.3k Benchmark)"]
-        M2["Static DEX Bytecode Analyzer (Androguard & API Calls)"]
-        M3["Developer Reputation Engine (9.2k Disposable Domains)"]
-        M4["X.509 Cryptographic Certificate Verifier"]
-        M5["Review NLP & SMS Smishing Classifier (TF-IDF + LR)"]
-        M6["Visual Brand & Icon Phishing Similarity"]
-        M7["Screenshot Forensic Audit Engine"]
-        M8["Live Play Store Scraper & Telemetry Engine"]
+    subgraph Modules["3. 8-Layer Concurrent Forensic Pipeline"]
+        M1["Permission Matrix (29.3k)"]
+        M2["DEX Bytecode & URLhaus (Androguard)"]
+        M3["Developer Reputation (9.2k Disposable Domains)"]
+        M4["X.509 Certificate Verifier"]
+        M5["Review & Smishing NLP (TF-IDF + LR)"]
+        M6["Icon Clone Similarity (Pillow + NumPy)"]
+        M7["Screenshot pHash Audit (Pillow + NumPy)"]
+        M8["Play Store Metadata & Search"]
     end
 
-    subgraph ML["4. Fusion Engine & ML Random Forest Classification"]
-        FUSION["Feature Vector Fusion Engine (Normalized 0-1)"]
-        MODELS["Pure Random Forest Classifier<br/>• 150 Bagged Decision Trees (max_depth=12)<br/>• 99.65% Accuracy / F1 Score<br/>• 0.9994 ROC-AUC | 53 µs Latency"]
-        XAI["Native Feature Risk Attribution Breakdown"]
+    subgraph ML["4. Fusion, Classification & Attribution"]
+        FUSION["10-Feature Normalized Vector Fusion"]
+        RF["Random Forest (150 Trees, max_depth=12)\n99.65% Acc/F1 | 0.9994 ROC-AUC | ~53 µs"]
+        XAI["Feature-Level Risk Attribution"]
     end
 
-    subgraph Data["5. Intelligence & Persistence Layer"]
-        LLM["Google Gemini AI (gemini-2.5-flash / SOC Fallback)"]
-        DB[("Dual-Mode Database Engine<br/>• Local / Atlas MongoDB (mongodb://localhost:27017)<br/>• Embedded Local JSON Fallback")]
+    subgraph Data["5. Intelligence & Persistence"]
+        LLM["Google Gemini REST API (HTTPX) / Local SOC Fallback"]
+        DB[("Dual-Mode Store\nLocal JSON DB (default) or MongoDB")]
     end
 
-    INPUT -->|Ingestion Request| SCAN_ROUTER
+    AUTH_UI --> AUTH
+    SCAN_UI --> SCAN_ROUTER
+    UI --> SCAN_ROUTER
+    HIST_UI --> SCAN_ROUTER
     SCAN_ROUTER --> AUTH
     SCAN_ROUTER --> SANDBOX
     SANDBOX --> Modules
     Modules --> FUSION
-    FUSION --> MODELS
-    MODELS --> XAI
+    FUSION --> RF
+    RF --> XAI
     XAI --> SCAN_ROUTER
     SCAN_ROUTER --> DB
-    SCAN_ROUTER --> UI
-    COPILOT_UI --> COP_ROUTER
+    UI <--> COP_ROUTER
     COP_ROUTER --> LLM
     REP_ROUTER --> DB
-    HIST_UI <-->|Atomic Sync / Batch Purge| SCAN_ROUTER
+    SETTINGS_UI --> META_ROUTER
 ```
 
-### Architectural Subsystems & Data Flow
+### Routes & API Surface
 
-| Layer | Component | Description & Responsibilities |
-|---|---|---|
-| **Presentation** | Next.js 14 & Tailwind CSS | Responsive SOC dashboard featuring a persistent multi-tab workspace, dynamic ROC discrimination curve, real-time telemetry, and synchronized local client storage. |
-| **Gateway** | FastAPI & Uvicorn | Asynchronous REST gateway managing request validation, rate limiting, JWT token verification, and file streaming. |
-| **Sandbox** | Ephemeral Isolation Engine | Enforces the *Zero-Persistence Policy*: temporary APK uploads and downloads are safely unpacked, analyzed, and permanently deleted from disk immediately post-analysis. |
-| **Forensics** | 8 Inspection Modules | Concurrently extracts signals across DEX opcode calls, dangerous permission matrices, disposable developer domains, Mod framework signatures, and visual brand spoofing. |
-| **Fusion & ML** | Random Forest Engine & Risk Attribution | Fuses multi-source metrics into normalized feature vectors, executes predictions via Scikit-Learn Random Forest (150 trees, max_depth=12), and generates instant feature-level risk attributions. |
-| **AI Copilot** | Google Gemini & SOC Fallback | Context-aware natural language threat interpreter translating technical opcode anomalies and forensic metrics into plain-English security guidance. |
-| **Persistence** | SmartDB (Mongo / Embedded) | Resilient dual-mode database engine connecting to MongoDB if present, or automatically maintaining state using transactional JSON file storage without external dependencies. |
+| Layer | Paths |
+|---|---|
+| **Frontend Pages** | `/login`, `/dashboard`, `/new-scan`, `/scan-history`, `/settings` |
+| **Backend Routers** | `/api/auth`, `/api/scan`, `/api/copilot`, `/api/reports`, `/api/models`, `/api/datasets`, `/api/health` |
 
 ---
 
 ## Prerequisites
 
-Before setting up AppShield AI, ensure you have the following installed:
-
-- **Node.js**: v18.0.0 or higher ([Download Node.js](https://nodejs.org/))
-- **Python**: 3.10 to 3.13 ([Download Python](https://www.python.org/))
-- **Git**: Installed and available in system PATH
-- **MongoDB** *(Optional)*: Local MongoDB Community Server running on `localhost:27017`. If MongoDB is not installed, AppShield AI automatically uses its built-in embedded database.
+- **Node.js**: v18.0.0+ ([Download Node.js](https://nodejs.org/))
+- **Python**: 3.10 – 3.13 ([Download Python](https://www.python.org/))
+- **Git**: Installed and available on `PATH`
+- **MongoDB** *(optional)*: Only needed if you switch `MONGO_URL` away from `local`
 
 ---
 
-## How to Clone and Run
+## Setup & Installation
 
 ### 1. Clone the Repository
-
-Clone the project from GitHub and navigate into the root directory:
 
 ```bash
 git clone https://github.com/Dhanush472022/AppShield_AI.git
 cd AppShield_AI
 ```
 
----
+### 2. Bootstrap Dependencies & Environment
 
-### 2. Setup and Installation
-
-#### Option A: 1-Click Bootstrap (Windows)
-
-On Windows, run the automated launcher script:
-
+**Windows (1-click):**
 ```powershell
 .\start-dev.cmd
 ```
 
-This script automatically creates the Python virtual environment, installs backend and frontend dependencies, initializes environment files, and launches both services.
-
-#### Option B: Cross-Platform Setup (Windows, macOS, Linux)
-
-Run the automated setup script from the project root:
-
+**Cross-platform (Windows, macOS, Linux):**
 ```bash
-# Install root dependencies and bootstrap the environment
 npm run setup
 ```
+This initializes `backend/.env` and `frontend/.env.local` from templates, installs frontend packages, creates `backend/venv`, and installs the minimal runtime dependencies from `backend/requirements.txt`.
 
-The setup script will:
-1. Initialize `backend/.env` and `frontend/.env.local` from templates.
-2. Install frontend npm dependencies.
-3. Create the Python virtual environment (`backend/venv`) and install `requirements.txt`.
-
----
-
-### 3. Start the Application
-
-Once setup is complete, start both the FastAPI backend and Next.js frontend with:
+### 3. Run the Application
 
 ```bash
+# Standard dev startup (backend + frontend)
 npm run dev
+
+# Faster frontend compilation using Next.js Turbopack
+npm run dev:turbo
 ```
 
-This starts:
 - **Frontend Dashboard**: `http://localhost:3000`
 - **Backend API**: `http://localhost:8000`
-- **Interactive Swagger API Docs**: `http://localhost:8000/docs`
+- **Swagger API Docs**: `http://localhost:8000/docs`
+
+### Individual Service Commands
+
+```bash
+npm run dev:backend     # FastAPI backend only (port 8000)
+npm run dev:frontend    # Next.js frontend only (port 3000)
+npm run clean:ports     # Free ports 8000 and 3000 if occupied
+```
 
 ---
 
 ## Default Login Credentials
 
-AppShield AI comes pre-seeded with default operator credentials for instant evaluation:
-
 | Role | Email / Username | Password | Access Level |
 |---|---|---|---|
-| **System Admin** | `admin@appshield.ai` *(or `admin`)* | `admin123` | Full access, model retraining, dataset management |
-| **Security Analyst** | `analyst@appshield.ai` | `admin123` | App scanning, history, reports |
+| **System Admin** | `admin@appshield.ai` *(or `admin`)* | `admin123` | Full access, all scan dossiers, model/dataset endpoints |
 
-> You can also register a new operator account via the **Sign Up** page.
+> Standard user accounts can be created via **Sign Up** on `/login` (or **Google Sign-In** if OAuth is configured). Every user gets an isolated workspace and scan history. Change `ADMIN_PASSWORD` and `SECRET_KEY` before deploying publicly.
 
 ---
 
-## Environment Configuration (Optional)
+## Environment Configuration (`backend/.env`)
 
-AppShield AI works immediately without configuring any environment variables. However, you can customize features in `backend/.env`:
+All external integrations are optional—AppShield AI works out of the box with its embedded local database and heuristic SOC fallback.
 
 ```env
-# Database (Default: Local MongoDB on port 27017)
-MONGO_URL=mongodb://localhost:27017
+ENV=development
+
+# Database: set to "local" for embedded JSON DB, or a MongoDB / Atlas URI
+MONGO_URL=local
 MONGO_DB=appshield_reports
 
-# AI Security Copilot (Optional: Add for live Google Gemini responses)
-GEMINI_API_KEY=your_gemini_api_key_here
+# Security & Auth (override in production)
+SECRET_KEY=change-this-secret-key
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=admin123
+DESIGNATED_ADMIN_EMAIL=
+FRONTEND_URL=http://localhost:3000
+CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
+
+# Optional Google OAuth 2.0
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback
+
+# Optional AI Security Copilot (Google Gemini)
+GEMINI_API_KEY=
 GEMINI_MODEL=gemini-2.5-flash
 
-# SMTP Email Configuration (Optional: for password reset OTP emails)
+# Optional SMTP (password reset OTP emails)
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
-SMTP_USER=your_email@gmail.com
-SMTP_PASSWORD=your_email_app_password
-SMTP_FROM_EMAIL=your_email@gmail.com
+SMTP_USER=
+SMTP_PASSWORD=
+SMTP_FROM_EMAIL=
 
-# Threat Intelligence & Dynamic Security Feeds (Optional Customization)
-TRUSTED_HOST_ALLOWLIST=github.com,google.com,microsoft.com,apple.com
-SUSPICIOUS_REDIRECT_DOMAINS=t.me,telegram.me,bit.ly,tinyurl.com,wa.me,is.gd,cutt.ly,rb.gy
-# DISPOSABLE_DOMAINS_PATH=datasets/metadata/raw/disposable_email_domains.txt
-# URLHAUS_PATH=datasets/apk_static/raw/urlhaus_malicious_urls.csv
-# TARGET_BRANDS_PATH=datasets/icons/processed/target_brands.json
-```
-
-
----
-
-## Individual Service Commands
-
-If you prefer to run services individually:
-
-```bash
-# Start backend only (FastAPI on port 8000)
-npm run dev:backend
-
-# Start frontend only (Next.js on port 3000)
-npm run dev:frontend
-
-# Free up ports 8000 and 3000 if blocked
-npm run clean:ports
+# Optional Download Limits & Threat Feed Overrides
+MAX_APK_SIZE_BYTES=524288000
+MAX_DOWNLOAD_SECONDS=300
+# TRUSTED_HOST_ALLOWLIST=github.com,google.com,microsoft.com,apple.com
+# SUSPICIOUS_REDIRECT_DOMAINS=t.me,telegram.me,bit.ly,tinyurl.com,wa.me,is.gd,cutt.ly,rb.gy
+# DISPOSABLE_DOMAINS_PATH=
+# URLHAUS_PATH=
+# TARGET_BRANDS_PATH=
 ```
 
 ---
 
-## Model Retraining & Datasets
+## Offline Model Retraining
 
-To retrain the machine learning models locally on the benchmark dataset:
+Runtime dependencies stay minimal in `backend/requirements.txt` (14 packages). To run offline dataset gathering or model retraining scripts, install `requirements-train.txt` first:
 
 ```bash
 cd backend
+pip install -r requirements-train.txt
 
-# Retrain models (requires offline training deps: pip install -r requirements-train.txt)
+# Retrain fake-review NLP classifier (TF-IDF + Logistic Regression)
 python -m app.ml.train_review_model
 
 # Retrain Random Forest classifier (150 bagged decision trees)
 python -m app.ml.train_models
 ```
-
----
-
-## License
-
-This project is licensed under the MIT License.
