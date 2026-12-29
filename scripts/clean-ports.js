@@ -13,8 +13,15 @@ for (const port of ports) {
       for (const line of lines) {
         if (line.includes("LISTENING")) {
           const parts = line.trim().split(/\s+/);
+          const localAddr = parts[1] || "";
           const pid = parts[parts.length - 1];
-          if (pid && pid !== "0" && pid !== String(process.pid)) {
+          if (
+            localAddr.endsWith(`:${port}`) &&
+            pid &&
+            /^\d+$/.test(pid) &&
+            pid !== "0" &&
+            pid !== String(process.pid)
+          ) {
             pids.add(pid);
           }
         }
@@ -27,6 +34,19 @@ for (const port of ports) {
       }
     } catch {
       // Port is not currently held
+    }
+  } else {
+    try {
+      const output = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, { encoding: "utf8" });
+      const pids = output.trim().split(/\s+/).filter((p) => /^\d+$/.test(p) && p !== String(process.pid));
+      for (const pid of pids) {
+        try {
+          console.log(`Killing stale process (PID: ${pid}) holding port ${port}...`);
+          process.kill(Number(pid), "SIGKILL");
+        } catch {}
+      }
+    } catch {
+      // Port is not currently held or lsof unavailable
     }
   }
 }

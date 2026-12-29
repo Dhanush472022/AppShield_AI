@@ -4,9 +4,10 @@ Uses Androguard to parse manifest, activities, services, receivers,
 permissions, native libs, and Dalvik API calls of an APK file against
 the modern malware and threat rules dataset.
 """
-from typing import Dict, List, Set, Optional
+from typing import Dict, List, Set, Optional, FrozenSet
 import json
 import logging
+import threading
 from pathlib import Path
 from app.config import settings
 
@@ -36,23 +37,27 @@ DEFAULT_MOD_FRAMEWORK_SIGNATURES = {
     "com.applisto.appcloner": "App Cloner repackaging engine",
 }
 
+_CACHE_LOCK = threading.RLock()
 _MODERN_RULES_CACHE: Optional[Dict] = None
+_ALL_SUSPICIOUS_APIS_CACHE: Optional[FrozenSet[str]] = None
 
 
 def _load_modern_rules():
     global _MODERN_RULES_CACHE
-    if _MODERN_RULES_CACHE is not None:
-        return
+    with _CACHE_LOCK:
+        if _MODERN_RULES_CACHE is not None:
+            return
 
-    _MODERN_RULES_CACHE = {}
-    rules_path = settings.DATASET_ROOT / "apk_static" / "processed" / "modern_malware_api_rules.json"
-    if rules_path.exists():
-        try:
-            with open(rules_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                _MODERN_RULES_CACHE = data.get("vectors", {})
-        except Exception as e:
-            logger.warning(f"Failed to read modern_malware_api_rules.json: {e}")
+        loaded: Dict = {}
+        rules_path = settings.DATASET_ROOT / "apk_static" / "processed" / "modern_malware_api_rules.json"
+        if rules_path.exists():
+            try:
+                with open(rules_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    loaded = data.get("vectors", {}) or {}
+            except Exception as e:
+                logger.warning(f"Failed to read modern_malware_api_rules.json: {e}")
+        _MODERN_RULES_CACHE = loaded
 
 
 _URLHAUS_HOSTS_CACHE: Optional[Set[str]] = None
@@ -60,39 +65,48 @@ _URLHAUS_HOSTS_CACHE: Optional[Set[str]] = None
 
 def _get_urlhaus_hosts() -> Set[str]:
     global _URLHAUS_HOSTS_CACHE
-    if _URLHAUS_HOSTS_CACHE is not None:
+    with _CACHE_LOCK:
+        if _URLHAUS_HOSTS_CACHE is not None:
+            return _URLHAUS_HOSTS_CACHE
+
+        hosts = set()
+        feed_path = settings.urlhaus_path
+        if feed_path.exists():
+            try:
+                import csv
+                from urllib.parse import urlparse
+                with feed_path.open("r", encoding="utf-8", errors="ignore", newline="") as fh:
+                    reader = csv.DictReader(line for line in fh if not line.startswith("#"))
+                    for row in reader:
+                        u = row.get("url")
+                        if not u:
+                            continue
+                        try:
+                            h = urlparse(str(u)).netloc.split(":")[0].lower()
+                            if h and not h.startswith("#") and not settings.is_trusted_host(h):
+                                hosts.add(h)
+                        except Exception:
+                            pass
+            except Exception as e:
+                logger.warning(f"Failed to load URLhaus threat feed: {e}")
+
+        _URLHAUS_HOSTS_CACHE = hosts
         return _URLHAUS_HOSTS_CACHE
 
-    hosts = set()
-    feed_path = settings.urlhaus_path
-    if feed_path.exists():
-        try:
-            import pandas as pd
-            from urllib.parse import urlparse
-            df = pd.read_csv(feed_path, on_bad_lines="skip")
-            if "url" in df.columns:
-                for u in df["url"].dropna():
-                    try:
-                        h = urlparse(str(u)).netloc.split(":")[0].lower()
-                        if h and not h.startswith("#") and not settings.is_trusted_host(h):
-                            hosts.add(h)
-                    except Exception:
-                        pass
-        except Exception as e:
-            logger.warning(f"Failed to load URLhaus threat feed: {e}")
 
-    _URLHAUS_HOSTS_CACHE = hosts
-    return _URLHAUS_HOSTS_CACHE
-
-
-def get_all_suspicious_apis() -> Set[str]:
-    _load_modern_rules()
-    apis = set(DEFAULT_SUSPICIOUS_API_CALLS)
-    if _MODERN_RULES_CACHE:
-        for vec in _MODERN_RULES_CACHE.values():
-            for sig in vec.get("signatures", []):
-                apis.add(sig)
-    return apis
+def get_all_suspicious_apis() -> FrozenSet[str]:
+    global _ALL_SUSPICIOUS_APIS_CACHE
+    with _CACHE_LOCK:
+        if _ALL_SUSPICIOUS_APIS_CACHE is not None:
+            return _ALL_SUSPICIOUS_APIS_CACHE
+        _load_modern_rules()
+        apis = set(DEFAULT_SUSPICIOUS_API_CALLS)
+        if _MODERN_RULES_CACHE:
+            for vec in _MODERN_RULES_CACHE.values():
+                for sig in vec.get("signatures", []):
+                    apis.add(sig)
+        _ALL_SUSPICIOUS_APIS_CACHE = frozenset(apis)
+        return _ALL_SUSPICIOUS_APIS_CACHE
 
 
 SUSPICIOUS_API_CALLS = get_all_suspicious_apis()
@@ -110,13 +124,16 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
     }
     """
     _load_modern_rules()
-    api_calls = set(manifest_data.get("api_calls", []))
+    manifest_data = manifest_data if isinstance(manifest_data, dict) else {}
+    raw_api_calls = manifest_data.get("api_calls") or []
+    api_calls = set(str(c) for c in raw_api_calls if c)
     all_suspicious = get_all_suspicious_apis()
     suspicious_hits = api_calls & all_suspicious
-    mod_signatures = manifest_data.get("mod_signatures", [])
+    mod_signatures = manifest_data.get("mod_signatures") or []
 
     risk = 0.0
     reasons: List[str] = []
+    scored_apis: Set[str] = set()
 
     # 1. Mod framework signatures (direct proof of tampering/modding)
     if mod_signatures:
@@ -139,88 +156,119 @@ def analyze_apk_static(manifest_data: Dict) -> Dict:
             )
 
     # 2. Dynamic bytecode injection (Packers, dynamic droppers)
-    dynamic_loaders = {"DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "dalvik.system.DexFile", "loadDex"} & api_calls
+    dynamic_loaders = {"DexClassLoader", "InMemoryDexClassLoader", "PathClassLoader", "dalvik.system.DexFile", "loadDex", "loadClass"} & api_calls
     if dynamic_loaders:
+        scored_apis |= dynamic_loaders
         risk += 0.30
         reasons.append(
-            f"Uses dynamic Dalvik bytecode loading ({', '.join(dynamic_loaders)}) "
+            f"Uses dynamic Dalvik bytecode loading ({', '.join(sorted(dynamic_loaders))}) "
             f"to execute external or unverified code payloads."
         )
 
     # 3. Accessibility Service & Overlay abuse (Banking Trojan signals)
     accessibility_hits = {"AccessibilityService", "AccessibilityNodeInfo", "performAction", "ACTION_CLICK"} & api_calls
     if accessibility_hits:
+        scored_apis |= accessibility_hits
         risk += 0.35
         reasons.append(
-            f"Abuses Android Accessibility APIs ({', '.join(accessibility_hits)}) "
+            f"Abuses Android Accessibility APIs ({', '.join(sorted(accessibility_hits))}) "
             f"— characteristic of mobile banking Trojans, screen readers, and automated clickers."
         )
 
     overlay_hits = {"TYPE_APPLICATION_OVERLAY", "TYPE_SYSTEM_ALERT", "Settings.canDrawOverlays"} & api_calls
     if overlay_hits:
+        scored_apis |= overlay_hits
         risk += 0.25
         reasons.append(
-            f"Calls screen overlay APIs ({', '.join(overlay_hits)}) — capable of fake login overlay phishing."
+            f"Calls screen overlay APIs ({', '.join(sorted(overlay_hits))}) — capable of fake login overlay phishing."
         )
 
     # 4. Telephony & SMS interception
     sms_hits = {"sendTextMessage", "sendMultipartTextMessage", "Telephony.Sms"} & api_calls
     if sms_hits:
+        scored_apis |= sms_hits
         risk += 0.30
         reasons.append(
-            f"Uses background SMS transmission APIs ({', '.join(sms_hits)}) — potential toll fraud or OTP theft."
+            f"Uses background SMS transmission APIs ({', '.join(sorted(sms_hits))}) — potential toll fraud or OTP theft."
         )
 
-    # 5. Device ID / Contact exfiltration
-    data_theft = {"getDeviceId", "getSubscriberId", "getSimSerialNumber", "ContactsContract.Contacts", "CallLog.Calls"} & api_calls
+    # 5. Device ID / Contact / Reconnaissance exfiltration
+    data_theft = {"getDeviceId", "getSubscriberId", "getSimSerialNumber", "getLine1Number", "ContactsContract.Contacts", "CallLog.Calls", "getInstalledPackages"} & api_calls
     if data_theft:
+        scored_apis |= data_theft
         risk += 0.20
-        reasons.append(f"Harvests sensitive hardware/phonebook identifiers: {', '.join(sorted(data_theft))}.")
+        reasons.append(f"Harvests sensitive hardware/phonebook/package identifiers: {', '.join(sorted(data_theft))}.")
 
     # 6. Notification listener / OTP theft
     notification_hits = {"NotificationListenerService", "getActiveNotifications", "StatusBarNotification"} & api_calls
     if notification_hits:
+        scored_apis |= notification_hits
         risk += 0.30
         reasons.append(
-            f"Hooks into device notification stream ({', '.join(notification_hits)}) "
+            f"Hooks into device notification stream ({', '.join(sorted(notification_hits))}) "
             f"— characteristic of 2FA SMS & banking notification stealers."
         )
 
     # 7. Device Admin privilege escalation
     device_admin_hits = {"DevicePolicyManager", "lockNow", "resetPassword", "wipeData", "ACTION_ADD_DEVICE_ADMIN"} & api_calls
     if device_admin_hits:
+        scored_apis |= device_admin_hits
         risk += 0.30
         reasons.append(
-            f"Requests Device Administration control ({', '.join(device_admin_hits)}) "
+            f"Requests Device Administration control ({', '.join(sorted(device_admin_hits))}) "
             f"— used by screen locker ransomware and persistent malware."
         )
 
-    # 8. Anti-analysis / Root detection
+    # 8. Shell / Native command execution & hidden HTTP requests
+    exec_hits = {"Runtime.exec", "ProcessBuilder", "execHttpRequest"} & api_calls
+    if exec_hits:
+        scored_apis |= exec_hits
+        risk += 0.25
+        reasons.append(
+            f"Invokes low-level shell/network execution APIs ({', '.join(sorted(exec_hits))})."
+        )
+
+    # 9. Anti-analysis / Root detection
     anti_analysis = {"isDebuggerConnected", "su", "/system/bin/su", "/system/xbin/su", "checkSuBinary"} & api_calls
     if anti_analysis:
+        scored_apis |= anti_analysis
         risk += 0.15
         reasons.append(f"Includes anti-analysis or root evasion mechanisms: {', '.join(sorted(anti_analysis))}.")
 
-    # 9. Battery optimization bypass (Background persistence)
+    # 10. Battery optimization bypass (Background persistence)
     battery_hits = {"ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "isIgnoringBatteryOptimizations"} & api_calls
     if battery_hits:
+        scored_apis |= battery_hits
         risk += 0.15
         reasons.append(
-            f"Requests Doze battery whitelist ({', '.join(battery_hits)}) to remain stealthily persistent."
+            f"Requests Doze battery whitelist ({', '.join(sorted(battery_hits))}) to remain stealthily persistent."
         )
 
-    # 7. Debuggable flag
+    # 11. Score any additional modern_malware_api_rules.json vectors not already covered above
+    if _MODERN_RULES_CACHE:
+        for vec_name, vec in _MODERN_RULES_CACHE.items():
+            vec_sigs = set(vec.get("signatures", []))
+            unscored_hits = (vec_sigs & api_calls) - scored_apis
+            if unscored_hits:
+                scored_apis |= unscored_hits
+                sev = float(vec.get("severity", 0.5) or 0.5)
+                risk += min(0.35, sev * 0.35)
+                desc = vec.get("description") or vec_name.replace("_", " ").title()
+                reasons.append(f"Matched {vec_name} rules ({', '.join(sorted(unscored_hits)[:3])}): {desc}")
+
+    # 12. Debuggable flag
     if manifest_data.get("is_debuggable"):
         risk += 0.20
         reasons.append("APK is compiled in debug mode (android:debuggable=true), common in unofficial / test builds.")
 
-    # 8. Reflection / obfuscation
+    # 13. Reflection / obfuscation
     if manifest_data.get("uses_reflection"):
         risk += 0.15
         reasons.append("Uses Java reflection (Class.forName) to obscure API calls from static scanners.")
 
-    # 9. Outdated Android API level
-    if manifest_data.get("min_sdk", 21) < 16:
+    # 14. Outdated Android API level
+    raw_min_sdk = manifest_data.get("min_sdk")
+    if isinstance(raw_min_sdk, (int, float)) and not isinstance(raw_min_sdk, bool) and raw_min_sdk < 16:
         risk += 0.10
         reasons.append("Targets an obsolete minimum SDK version (< API 16), bypassing modern Android security sandboxes.")
 

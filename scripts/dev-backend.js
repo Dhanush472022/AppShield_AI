@@ -99,14 +99,15 @@ console.log(`[backend] Starting FastAPI on http://localhost:8000 using: ${python
 const child = spawn(pythonCmd, args, {
   cwd: backendDir,
   stdio: "inherit",
-  shell: process.platform === "win32",
 });
 
+let cleanedUp = false;
 function killProcessTree(pid) {
-  if (!pid) return;
+  if (!pid || cleanedUp) return;
+  cleanedUp = true;
   if (process.platform === "win32") {
     try {
-      require("child_process").execSync(`taskkill /pid ${pid} /T /F`, { stdio: "ignore" });
+      execSync(`taskkill /pid ${pid} /T /F`, { stdio: "ignore" });
     } catch {}
   } else {
     try {

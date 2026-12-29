@@ -27,7 +27,7 @@ if not exist "%FRONTEND%\.env.local" (
 
 rem 2. Check local MongoDB status
 echo Checking local MongoDB status...
-powershell -NoProfile -Command "if (((Get-Service -Name '*mongo*' -ErrorAction SilentlyContinue).Status -contains 'Running') -or (Test-NetConnection -ComputerName 127.0.0.1 -Port 27017 -WarningAction SilentlyContinue).TcpTestSucceeded) { exit 0 } else { exit 1 }" >nul 2>nul
+powershell -NoProfile -Command "$c = New-Object System.Net.Sockets.TcpClient; try { $ar = $c.BeginConnect('127.0.0.1', 27017, $null, $null); if ($ar.AsyncWaitHandle.WaitOne(400, $false) -and $c.Connected) { exit 0 } else { exit 1 } } catch { exit 1 } finally { $c.Close() }" >nul 2>nul
 if %errorlevel% equ 0 (
   echo [OK] MongoDB is running locally on port 27017.
 ) else (

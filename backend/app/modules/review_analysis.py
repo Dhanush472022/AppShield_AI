@@ -1,9 +1,6 @@
 """
 Module 2: Review Analysis (Fake/Spam review + Sentiment).
 
-Primary path:
-- DistilBERT sentiment enrichment when transformers is available.
-
 Classifier path:
 - A learned TF-IDF + LogisticRegression fake-review model trained from the
   local review dataset, with heuristic fallback when no dataset is available.
@@ -11,13 +8,8 @@ Classifier path:
 from collections import Counter
 from functools import lru_cache
 import re
-from typing import Dict, List, Optional, Tuple
-
-import joblib
-import pandas as pd
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
+import threading
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.config import settings
 
@@ -44,8 +36,17 @@ GENERIC_SPAM_PHRASES = [
 ]
 
 
-def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text.lower().strip())
+_REVIEW_MODEL_LOCK = threading.RLock()
+_POS_WORDS_REGEX = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in sorted(POSITIVE_WORDS)) + r")\b"
+)
+_NEG_WORDS_REGEX = re.compile(
+    r"\b(?:" + "|".join(re.escape(w) for w in sorted(NEGATIVE_WORDS)) + r")\b"
+)
+
+
+def _normalize(text: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", str(text or "").lower().strip())
 
 
 def _find_column(columns: List[str], candidates: List[str]) -> Optional[str]:
@@ -66,36 +67,56 @@ def _is_fake_label(value) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _load_fake_review_model() -> Optional[Pipeline]:
-    if FAKE_REVIEW_MODEL_PATH.exists():
-        try:
-            return joblib.load(FAKE_REVIEW_MODEL_PATH)
-        except Exception:
-            pass
+def _load_fake_review_model() -> Optional[Any]:
+    with _REVIEW_MODEL_LOCK:
+        if FAKE_REVIEW_MODEL_PATH.exists():
+            try:
+                import joblib
+                return joblib.load(FAKE_REVIEW_MODEL_PATH)
+            except Exception:
+                pass
 
     review_dirs = [settings.DATASET_ROOT / "reviews" / "raw", settings.DATASET_ROOT / "reviews" / "processed"]
     csv_paths = [p for d in review_dirs if d.exists() for p in d.glob("*.csv") if p.is_file()]
+    if not csv_paths:
+        return None
+
+    import csv
+    import joblib
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+
     training_texts: List[str] = []
     training_labels: List[int] = []
 
     for path in csv_paths:
         try:
-            df = pd.read_csv(path)
+            with path.open("r", encoding="utf-8", errors="ignore", newline="") as fh:
+                reader = csv.DictReader(fh)
+                if not reader.fieldnames:
+                    continue
+                text_col = _find_column(list(reader.fieldnames), ["text_", "text", "review_text", "content", "review"])
+                label_col = _find_column(list(reader.fieldnames), ["label", "class", "is_fake"])
+                if not text_col or not label_col:
+                    continue
+
+                count = 0
+                for row in reader:
+                    raw_text = row.get(text_col)
+                    raw_label = row.get(label_col)
+                    if raw_text is None or raw_label is None or str(raw_text).strip() == "":
+                        continue
+                    count += 1
+                    if count > 20000:
+                        break
+                    text = _normalize(str(raw_text))
+                    if len(text) < 3:
+                        continue
+                    training_texts.append(text)
+                    training_labels.append(1 if _is_fake_label(raw_label) else 0)
         except Exception:
             continue
-
-        text_col = _find_column(list(df.columns), ["text_", "text", "review_text", "content", "review"])
-        label_col = _find_column(list(df.columns), ["label", "class", "is_fake"])
-        if not text_col or not label_col:
-            continue
-
-        sample = df[[text_col, label_col]].dropna().head(20000)
-        for _, row in sample.iterrows():
-            text = _normalize(str(row[text_col]))
-            if len(text) < 3:
-                continue
-            training_texts.append(text)
-            training_labels.append(1 if _is_fake_label(row[label_col]) else 0)
 
     if len(training_texts) < 100 or len(set(training_labels)) < 2:
         return None
@@ -147,11 +168,13 @@ def _sentiment_summary(reviews: List[Dict]) -> Tuple[Optional[float], Optional[s
     positive_count = 0
     total = len(reviews)
     for r in reviews:
+        if not isinstance(r, dict):
+            continue
         raw_rating = r.get("rating")
-        rating = raw_rating if isinstance(raw_rating, (int, float)) else 3
-        text = _normalize(r.get("text", ""))
-        pos_hits = sum(1 for w in POSITIVE_WORDS if w in text)
-        neg_hits = sum(1 for w in NEGATIVE_WORDS if w in text)
+        rating = raw_rating if isinstance(raw_rating, (int, float)) and not isinstance(raw_rating, bool) else 3
+        text = _normalize(r.get("text"))
+        pos_hits = len(_POS_WORDS_REGEX.findall(text))
+        neg_hits = len(_NEG_WORDS_REGEX.findall(text))
         if rating >= 4:
             positive_count += 1
         elif rating <= 2:
@@ -177,7 +200,7 @@ def analyze_reviews(reviews: List[Dict]) -> Dict:
             "reasons": ["No reviews available to analyze — defaulting to moderate uncertainty score."],
         }
 
-    texts = [_normalize(r.get("text", "")) for r in reviews if _normalize(r.get("text", ""))]
+    texts = [_normalize(r.get("text")) for r in reviews if isinstance(r, dict) and _normalize(r.get("text"))]
     if not texts:
         return {
             "module": "review_analysis",
@@ -187,7 +210,12 @@ def analyze_reviews(reviews: List[Dict]) -> Dict:
         }
 
     duplicate_ratio = 1 - (len(set(texts)) / len(texts))
-    ratings = [r.get("rating") if isinstance(r.get("rating"), (int, float)) else 3 for r in reviews]
+    ratings = [
+        r.get("rating")
+        if isinstance(r, dict) and isinstance(r.get("rating"), (int, float)) and not isinstance(r.get("rating"), bool)
+        else 3
+        for r in reviews
+    ]
     five_star_ratio = sum(1 for rating in ratings if rating == 5) / max(len(ratings), 1)
     burst_penalty = 0.2 if five_star_ratio > 0.9 else 0.0
 

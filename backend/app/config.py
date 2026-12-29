@@ -4,6 +4,7 @@ All paths, thresholds and model registry settings live here so other
 agents/devs have ONE place to look when extending the system.
 """
 import os
+from urllib.parse import urlparse
 from pydantic_settings import BaseSettings
 from pathlib import Path
 
@@ -34,7 +35,8 @@ class Settings(BaseSettings):
     ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "admin123")
     DESIGNATED_ADMIN_EMAIL: str = os.getenv("DESIGNATED_ADMIN_EMAIL", "")
     CORS_ORIGINS: str = os.getenv(
-        "CORS_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:5173"
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:5173,http://127.0.0.1:5173",
     )
 
     # --- Google OAuth 2.0 ---
@@ -54,7 +56,12 @@ class Settings(BaseSettings):
 
     # --- AI Copilot / LLM ---
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+    GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+    # --- Optional Custom Threat Intelligence Paths ---
+    DISPOSABLE_DOMAINS_PATH: str = ""
+    URLHAUS_PATH: str = ""
+    TARGET_BRANDS_PATH: str = ""
 
     # --- Risk thresholds (overall 0-100 score) ---
     RISK_SAFE_MAX: int = 39
@@ -101,21 +108,25 @@ class Settings(BaseSettings):
         u = str(url or "").strip().lower()
         if not u:
             return False
-        return any(r in u for r in self.suspicious_redirect_hosts)
+        parsed = urlparse(u if "://" in u else f"http://{u}")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return False
+        return any(host == r or host.endswith("." + r) for r in self.suspicious_redirect_hosts)
 
     @property
     def disposable_domains_path(self) -> Path:
-        custom = os.getenv("DISPOSABLE_DOMAINS_PATH")
+        custom = self.DISPOSABLE_DOMAINS_PATH or os.getenv("DISPOSABLE_DOMAINS_PATH")
         return Path(custom) if custom else self.DATASET_ROOT / "metadata" / "raw" / "disposable_email_domains.txt"
 
     @property
     def urlhaus_path(self) -> Path:
-        custom = os.getenv("URLHAUS_PATH")
+        custom = self.URLHAUS_PATH or os.getenv("URLHAUS_PATH")
         return Path(custom) if custom else self.DATASET_ROOT / "apk_static" / "raw" / "urlhaus_malicious_urls.csv"
 
     @property
     def target_brands_path(self) -> Path:
-        custom = os.getenv("TARGET_BRANDS_PATH")
+        custom = self.TARGET_BRANDS_PATH or os.getenv("TARGET_BRANDS_PATH")
         return Path(custom) if custom else self.DATASET_ROOT / "icons" / "processed" / "target_brands.json"
 
     # --- Module weights used by the fallback rule-based fusion

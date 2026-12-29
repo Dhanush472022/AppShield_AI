@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { METADATA } from "@/lib/messages";
 import AuthGate from "@/components/AuthGate";
+import AppShell from "@/components/AppShell";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -18,8 +18,8 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: METADATA.title,
-  description: METADATA.description,
+  title: "AppShield AI — Fraud Detection Platform",
+  description: "AI-powered Android application fraud detection platform",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -33,7 +33,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </div>
           }
         >
-          <AuthGate>{children}</AuthGate>
+          <AuthGate>
+            <AppShell>{children}</AppShell>
+          </AuthGate>
         </Suspense>
       </body>
     </html>

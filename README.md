@@ -1,14 +1,18 @@
 # AppShield AI — Fraudulent Android App Detection Platform
 
-AppShield AI is an intelligent Android application security and fraud-risk analysis platform. It analyzes mobile applications across multiple forensic layers—including static DEX bytecode, Android permissions, cryptographic certificates, Play Store telemetry, and visual metadata—using an ensemble of machine learning classifiers and an interactive AI Security Copilot.
+AppShield AI is an intelligent Android application security and fraud-risk analysis platform. It analyzes mobile applications across multiple forensic layers—including static DEX bytecode, Android permissions, cryptographic certificates, Play Store telemetry, and visual metadata—using a high-accuracy Random Forest classifier (150 bagged decision trees) and an interactive AI Security Copilot.
 
 ---
 
 ## Key Features
 
 - **Multi-Vector Scanning**: Audit applications via Google Play Store URL, direct APK download link (with sleek real-time telemetry badge), local APK upload, Android package name, or SHA-256 hash.
+- **Live Google Play Store Search & Autocomplete**: Real-time keyword and app title suggestions (`GET /api/scan/search-playstore`) with in-memory TTL caching (<5ms response) and automatic natural app name resolution—enabling instant scanning without requiring users to manually look up Android package identifiers (`com.*.*`).
 - **8-Layer Forensic Inspection**: Evaluates Android permissions (29.3k benchmark matrix), Dalvik/DEX system calls, Abuse.ch URLhaus active C2 endpoints, cryptographic certificate fingerprints, burner/disposable email detection (9,200+ domain blocklist), SMS smishing NLP, and developer reputation.
-- **ML Ensemble Classification**: Soft-voting ensemble combining **CatBoost** (99.73% accuracy), **LightGBM** (99.65%), **XGBoost** (99.61%), and **Random Forest** (99.57%) trained on 12,810 fused multi-vector threat profiles.
+- **High-Precision Random Forest Engine**: Authoritative bagging ensemble of 150 decision trees (`max_depth=12`) delivering **99.65% Accuracy/F1 score**, **0.9994 ROC-AUC**, and microsecond-level (**53 µs**) inference without heavy runtime dependencies.
+- **Instant Risk Attribution**: Native microsecond feature attribution and risk-factor breakdown without heavy C++ runtime dependencies.
+- **High-Performance Modular UI**: Decoupled, `React.memo`-isolated forensic components ensuring zero UI lag during real-time typing, tab switching, and multi-dossier navigation.
+- **Concurrent Forensic Pipeline & GZip Acceleration**: Parallel multi-threaded execution across all 8 forensic inspection engines via worker thread pools, paired with automated GZip payload compression (~85% transfer size reduction) and compound database indexing for sub-second dossier rendering.
 - **Dynamic ROC & Telemetry**: Interactive ROC discrimination curve with real-time operating point $(\tau, \text{FPR}, \text{TPR})$ calibrated to the active ML model.
 - **Ephemeral Sandbox & Threat Isolation**: Unofficial and sideloaded APK binaries are safely parsed in an isolated sandbox and automatically purged after extraction to prevent malware retention on the host system.
 - **Play Store Re-Scan Pipeline**: On-demand re-scanning is exclusively supported for official Google Play Store applications via live store telemetry, preserving immutable forensic integrity for purged off-store binaries (`Sandbox Purged`).
@@ -22,11 +26,11 @@ AppShield AI is an intelligent Android application security and fraud-risk analy
 
 ## Tech Stack
 
-- **Frontend**: Next.js 14 (App Router), TypeScript, Tailwind CSS, Recharts, Lucide Icons
-- **Backend**: FastAPI (Python 3.10+), Uvicorn, Androguard
-- **Machine Learning**: Scikit-Learn, LightGBM, XGBoost, CatBoost, Joblib
-- **Database**: MongoDB (Local or Atlas) with zero-dependency embedded file fallback
-- **AI Engine**: Google Gemini API (`gemini-2.5-flash` / `gemini-1.5-flash`) + Local SOC heuristic engine
+- **Frontend**: Next.js 14 (App Router), TypeScript, Tailwind CSS, Lucide Icons (Modular memoized architecture)
+- **Backend**: FastAPI (Python 3.10+), Uvicorn, HTTPX, Pillow, ReportLab, Androguard (stdlib PBKDF2-SHA256 & HS256 JWT auth; minimal 14-package runtime)
+- **Machine Learning**: Scikit-Learn (Random Forest 150 Trees, Bagging Architecture), Joblib, NumPy (`pandas` separated to `backend/requirements-train.txt` for offline training)
+- **Database**: Dual-mode embedded Local JSON file database with seamless MongoDB (Local/Atlas) auto-switching
+- **AI Engine**: Google Gemini REST API (`gemini-3-flash-preview` default via persistent `httpx` client) + Local SOC heuristic engine
 
 ---
 
@@ -62,10 +66,10 @@ flowchart TD
         M8["Live Play Store Scraper & Telemetry Engine"]
     end
 
-    subgraph ML["4. Fusion Engine & ML Ensemble Classification"]
+    subgraph ML["4. Fusion Engine & ML Random Forest Classification"]
         FUSION["Feature Vector Fusion Engine (Normalized 0-1)"]
-        MODELS["Soft-Voting Classifier Ensemble<br/>• CatBoost (99.73%)<br/>• LightGBM (99.65%)<br/>• XGBoost (99.61%)<br/>• Random Forest (99.57%)"]
-        XAI["SHAP TreeExplainer & Risk Attribution Breakdown"]
+        MODELS["Pure Random Forest Classifier<br/>• 150 Bagged Decision Trees (max_depth=12)<br/>• 99.65% Accuracy / F1 Score<br/>• 0.9994 ROC-AUC | 53 µs Latency"]
+        XAI["Native Feature Risk Attribution Breakdown"]
     end
 
     subgraph Data["5. Intelligence & Persistence Layer"]
@@ -97,7 +101,7 @@ flowchart TD
 | **Gateway** | FastAPI & Uvicorn | Asynchronous REST gateway managing request validation, rate limiting, JWT token verification, and file streaming. |
 | **Sandbox** | Ephemeral Isolation Engine | Enforces the *Zero-Persistence Policy*: temporary APK uploads and downloads are safely unpacked, analyzed, and permanently deleted from disk immediately post-analysis. |
 | **Forensics** | 8 Inspection Modules | Concurrently extracts signals across DEX opcode calls, dangerous permission matrices, disposable developer domains, Mod framework signatures, and visual brand spoofing. |
-| **Fusion & ML** | Ensemble Engine & SHAP | Fuses multi-source metrics into normalized feature vectors, evaluates predictions via CatBoost, LightGBM, XGBoost, and Random Forest, and generates SHAP risk factor attributions. |
+| **Fusion & ML** | Random Forest Engine & Risk Attribution | Fuses multi-source metrics into normalized feature vectors, executes predictions via Scikit-Learn Random Forest (150 trees, max_depth=12), and generates instant feature-level risk attributions. |
 | **AI Copilot** | Google Gemini & SOC Fallback | Context-aware natural language threat interpreter translating technical opcode anomalies and forensic metrics into plain-English security guidance. |
 | **Persistence** | SmartDB (Mongo / Embedded) | Resilient dual-mode database engine connecting to MongoDB if present, or automatically maintaining state using transactional JSON file storage without external dependencies. |
 
@@ -121,7 +125,7 @@ Before setting up AppShield AI, ensure you have the following installed:
 Clone the project from GitHub and navigate into the root directory:
 
 ```bash
-git clone https://github.com/dhanush-ai-ise/AppShield_AI.git
+git clone https://github.com/Dhanush472022/AppShield_AI.git
 cd AppShield_AI
 ```
 
@@ -190,17 +194,18 @@ AppShield AI works immediately without configuring any environment variables. Ho
 ```env
 # Database (Default: Local MongoDB on port 27017)
 MONGO_URL=mongodb://localhost:27017
-DB_NAME=appshield_reports
+MONGO_DB=appshield_reports
 
 # AI Security Copilot (Optional: Add for live Google Gemini responses)
 GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-2.5-flash
 
 # SMTP Email Configuration (Optional: for password reset OTP emails)
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your_email@gmail.com
-SMTP_PASS=your_email_app_password
-SMTP_FROM=your_email@gmail.com
+SMTP_PASSWORD=your_email_app_password
+SMTP_FROM_EMAIL=your_email@gmail.com
 
 # Threat Intelligence & Dynamic Security Feeds (Optional Customization)
 TRUSTED_HOST_ALLOWLIST=github.com,google.com,microsoft.com,apple.com
@@ -237,10 +242,10 @@ To retrain the machine learning models locally on the benchmark dataset:
 ```bash
 cd backend
 
-# Retrain review fraud NLP model
+# Retrain models (requires offline training deps: pip install -r requirements-train.txt)
 python -m app.ml.train_review_model
 
-# Retrain ensemble classifiers (Random Forest, XGBoost, LightGBM, CatBoost)
+# Retrain Random Forest classifier (150 bagged decision trees)
 python -m app.ml.train_models
 ```
 

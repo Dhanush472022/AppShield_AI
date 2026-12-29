@@ -1,8 +1,11 @@
 "use client";
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import { api, getEmailInitials } from "@/lib/api";
+
+let lastTopbarProfile: any = null;
+let lastTopbarEngineLabel: string = "Engine v0.1.0 (Active)";
 
 export default function Topbar({
   title,
@@ -13,22 +16,28 @@ export default function Topbar({
   icon?: React.ReactNode;
 }) {
   const router = useRouter();
+  const menuRef = useRef<HTMLDivElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const [profile, setProfile] = useState<{
+  const [profile, setProfileState] = useState<{
     email?: string;
     fullName?: string;
     username?: string;
     avatarUrl?: string;
     role?: string;
-  } | null>(null);
+  } | null>(lastTopbarProfile);
+
+  const setProfile = (val: any) => {
+    lastTopbarProfile = val;
+    setProfileState(val);
+  };
 
   const reloadProfile = () => {
+    if (!api.isAdminAuthenticated()) {
+      setProfile(null);
+      return;
+    }
     api.getCurrentUser?.()
       .then((data: any) => {
         if (data && (data.email || data.avatar_url || data.username)) {
@@ -39,9 +48,13 @@ export default function Topbar({
             avatarUrl: data.avatar_url,
             role: data.role,
           });
+        } else {
+          setProfile(null);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setProfile(null);
+      });
   };
 
   useEffect(() => {
@@ -49,9 +62,30 @@ export default function Topbar({
     reloadProfile();
 
     const handleUserChanged = () => reloadProfile();
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setMenuOpen(false);
+        router.push("/settings");
+      }
+    };
+
     window.addEventListener("appshield_user_changed", handleUserChanged);
-    return () => window.removeEventListener("appshield_user_changed", handleUserChanged);
-  }, []);
+    document.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("appshield_user_changed", handleUserChanged);
+      document.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [router]);
 
   const adminName = useMemo(() => {
     if (profile?.fullName) return profile.fullName;
@@ -80,7 +114,12 @@ export default function Topbar({
     return getEmailInitials(adminEmail, adminName);
   }, [adminName, adminEmail]);
 
-  const [engineLabel, setEngineLabel] = useState<string>("Engine v0.1.0 (Active)");
+  const [engineLabel, setEngineLabelState] = useState<string>(lastTopbarEngineLabel);
+
+  const setEngineLabel = (val: string) => {
+    lastTopbarEngineLabel = val;
+    setEngineLabelState(val);
+  };
 
   useEffect(() => {
     api.getSystemHealth?.()
@@ -113,7 +152,7 @@ export default function Topbar({
         </div>
 
         {/* User Menu */}
-        <div className="relative">
+        <div ref={menuRef} className="relative">
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}

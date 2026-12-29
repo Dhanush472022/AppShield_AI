@@ -31,7 +31,16 @@ if (!fs.existsSync(frontendEnv) && fs.existsSync(frontendEnvExample)) {
   console.log("  [OK] frontend/.env.local already exists.");
 }
 
-echoStep("2/4: Checking Frontend Dependencies...");
+echoStep("2/4: Checking Root & Frontend Dependencies...");
+const rootModules = path.join(rootDir, "node_modules");
+if (!fs.existsSync(rootModules)) {
+  console.log("  Installing root npm tools (concurrently)...");
+  execSync("npm install", { cwd: rootDir, stdio: "inherit" });
+  console.log("  [OK] Root tools installed.");
+} else {
+  console.log("  [OK] Root tools already installed.");
+}
+
 const frontendModules = path.join(frontendDir, "node_modules");
 if (!fs.existsSync(frontendModules)) {
   console.log("  Installing frontend npm packages...");
@@ -77,9 +86,9 @@ if (!venvExists) {
 echoStep("4/4: Setup Completed Successfully!");
 console.log("\nYou're all set! Start the application with:");
 console.log("   npm run dev\n");
-console.log("Default admin login credentials:");
-console.log("   Email:    admin@appshield.ai  (Username: admin)");
-console.log("   Password: admin123\n");
+console.log("Default seeded dev admin (only created in fresh local DB when configured in backend/.env):");
+console.log("   Username: admin (or configured ADMIN_EMAIL / ADMIN_USERNAME)");
+console.log("   Password: as configured in backend/.env (default dev: admin123)\n");
 console.log("Database: Local MongoDB (mongodb://localhost:27017)");
 console.log("(If local MongoDB service is not running, embedded local JSON DB is used automatically)\n");
 

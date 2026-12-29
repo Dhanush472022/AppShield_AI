@@ -1,22 +1,12 @@
 """
-Multi-model training & benchmarking script.
-
-Trains every model in MODEL_REGISTRY on the combined fused-feature dataset,
-saves each trained model + its metrics to /app/ml/trained_models/, and writes
-a benchmark_results.json consumed by the Research Mode / Model Comparison
-frontend pages.
-
-Usage:
-    python -m app.ml.train_models --data ../../datasets/combined/processed/training_data.csv
-
-Expected CSV columns (see /datasets/combined/README.md):
-    permission_risk, review_risk, apk_static_risk, developer_risk,
-    certificate_risk, icon_similarity_risk, metadata_risk, label
-    (label: 0=Safe, 1=Suspicious, 2=Fraudulent)
+Training & benchmarking script.
+Authoritative model: Random Forest Classifier (150-tree bagging ensemble).
+Trains Random Forest on the fused-feature dataset and saves to /app/ml/trained_models/random_forest.joblib.
 """
 import argparse
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
@@ -29,41 +19,28 @@ from sklearn.metrics import (
 )
 from sklearn.preprocessing import label_binarize
 
-from xgboost import XGBClassifier
-from lightgbm import LGBMClassifier
-from catboost import CatBoostClassifier
-
 from app.fusion.fusion_engine import FEATURE_ORDER
 from app.config import settings
 
 MODEL_ROOT = settings.MODEL_ROOT
 
 
-def get_base_models():
-    return {
-        "random_forest": RandomForestClassifier(n_estimators=300, max_depth=12, random_state=42),
-        "xgboost": XGBClassifier(
-            n_estimators=300, max_depth=6, learning_rate=0.08,
-            eval_metric="mlogloss", random_state=42,
-        ),
-        "lightgbm": LGBMClassifier(n_estimators=300, max_depth=-1, learning_rate=0.08, random_state=42),
-        "catboost": CatBoostClassifier(
-            iterations=300, depth=6, learning_rate=0.08, verbose=False, random_state=42,
-        ),
-    }
-
-
-def evaluate(model, X_test, y_test, n_classes: int) -> dict:
+def evaluate(model, X_test, y_test, classes_list) -> dict:
     y_pred = model.predict(X_test)
     y_proba = model.predict_proba(X_test)
-    y_test_bin = label_binarize(y_test, classes=list(range(n_classes)))
+
+    if len(classes_list) <= 2:
+        roc_auc = round(float(roc_auc_score(y_test, y_proba[:, 1])), 4) if len(classes_list) == 2 else 0.0
+    else:
+        y_test_bin = label_binarize(y_test, classes=classes_list)
+        roc_auc = round(float(roc_auc_score(y_test_bin, y_proba, multi_class="ovr")), 4)
 
     return {
         "accuracy": round(accuracy_score(y_test, y_pred) * 100, 2),
         "precision": round(precision_score(y_test, y_pred, average="weighted", zero_division=0) * 100, 2),
         "recall": round(recall_score(y_test, y_pred, average="weighted", zero_division=0) * 100, 2),
         "f1_score": round(f1_score(y_test, y_pred, average="weighted", zero_division=0) * 100, 2),
-        "roc_auc": round(roc_auc_score(y_test_bin, y_proba, multi_class="ovr"), 4),
+        "roc_auc": roc_auc,
         "confusion_matrix": confusion_matrix(y_test, y_pred).tolist(),
     }
 
@@ -72,45 +49,59 @@ def train_all(data_path: str):
     df = pd.read_csv(data_path)
     X = df[FEATURE_ORDER].values
     y = df["label"].values
-    n_classes = len(set(y))
+    classes_list = sorted(set(y))
 
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42, stratify=y
     )
 
-    base_models = get_base_models()
-    results = {}
-    fitted = {}
+    MODEL_ROOT.mkdir(parents=True, exist_ok=True)
 
-    for name, model in base_models.items():
-        t0 = time.time()
-        model.fit(X_train, y_train)
-        train_time = round(time.time() - t0, 2)
+    rf_model = RandomForestClassifier(n_estimators=150, max_depth=12, random_state=42)
+    t0 = time.time()
+    rf_model.fit(X_train, y_train)
+    train_time = round(time.time() - t0, 3)
 
-        t0 = time.time()
-        metrics = evaluate(model, X_test, y_test, n_classes)
-        infer_time = round((time.time() - t0) / max(len(X_test), 1), 4)
+    t0 = time.time()
+    metrics = evaluate(rf_model, X_test, y_test, classes_list)
+    infer_time = round((time.time() - t0) / max(len(X_test), 1), 6)
 
-        metrics["training_time_s"] = train_time
-        metrics["inference_time_s"] = infer_time
-        results[name] = metrics
-        fitted[name] = model
+    metrics["training_time_s"] = train_time
+    metrics["inference_time_s"] = infer_time
+    metrics["description"] = "Random Forest Classifier (150 Bagged Decision Trees)"
 
-        joblib.dump(model, MODEL_ROOT / f"{name}.joblib")
+    joblib.dump(rf_model, MODEL_ROOT / "random_forest.joblib")
+    try:
+        from app.ml.model_registry import invalidate_model_cache
+        invalidate_model_cache()
+    except Exception:
+        pass
 
-    from datetime import datetime
-    best_model = max(results, key=lambda k: results[k]["f1_score"])
+    # Clean up other joblib binaries
+    for legacy in ["gradient_boosting.joblib", "decision_tree.joblib", "logistic_regression.joblib", "catboost.joblib", "lightgbm.joblib", "xgboost.joblib"]:
+        f_legacy = MODEL_ROOT / legacy
+        if f_legacy.exists():
+            try:
+                f_legacy.unlink()
+            except Exception:
+                pass
+
+    best_model = "random_forest"
     (MODEL_ROOT / "best_model.txt").write_text(best_model)
+
+    results = {
+        "random_forest": metrics,
+    }
 
     with open(MODEL_ROOT / "benchmark_results.json", "w") as f:
         json.dump({
             "results": results,
-            "best_model": best_model,
+            "best_model": "random_forest",
             "feature_order": FEATURE_ORDER,
-            "last_trained_at": datetime.now().isoformat()
+            "last_trained_at": datetime.now(timezone.utc).isoformat()
         }, f, indent=2)
 
-    print(f"Training complete. Best model: {best_model}")
+    print(f"Training complete. Authoritative model: Random Forest (Accuracy: {metrics['accuracy']}%, F1: {metrics['f1_score']}%)")
     return results, best_model
 
 

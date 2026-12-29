@@ -1,63 +1,11 @@
 {
   "results": {
     "random_forest": {
-      "accuracy": 99.57,
-      "precision": 99.57,
-      "recall": 99.57,
-      "f1_score": 99.57,
-      "roc_auc": 0.9995,
-      "confusion_matrix": [
-        [
-          668,
-          0,
-          0
-        ],
-        [
-          0,
-          328,
-          10
-        ],
-        [
-          0,
-          1,
-          1555
-        ]
-      ],
-      "training_time_s": 9.89,
-      "inference_time_s": 0.0001
-    },
-    "xgboost": {
-      "accuracy": 99.61,
-      "precision": 99.61,
-      "recall": 99.61,
-      "f1_score": 99.61,
-      "roc_auc": 0.9999,
-      "confusion_matrix": [
-        [
-          668,
-          0,
-          0
-        ],
-        [
-          0,
-          331,
-          7
-        ],
-        [
-          0,
-          3,
-          1553
-        ]
-      ],
-      "training_time_s": 3.77,
-      "inference_time_s": 0.0
-    },
-    "lightgbm": {
       "accuracy": 99.65,
       "precision": 99.65,
       "recall": 99.65,
       "f1_score": 99.65,
-      "roc_auc": 0.9999,
+      "roc_auc": 0.9994,
       "confusion_matrix": [
         [
           668,
@@ -66,34 +14,8 @@
         ],
         [
           0,
-          331,
-          7
-        ],
-        [
-          0,
-          2,
-          1554
-        ]
-      ],
-      "training_time_s": 2.09,
-      "inference_time_s": 0.0001
-    },
-    "catboost": {
-      "accuracy": 99.73,
-      "precision": 99.73,
-      "recall": 99.73,
-      "f1_score": 99.73,
-      "roc_auc": 0.9998,
-      "confusion_matrix": [
-        [
-          668,
-          0,
-          0
-        ],
-        [
-          0,
-          331,
-          7
+          329,
+          9
         ],
         [
           0,
@@ -101,11 +23,12 @@
           1556
         ]
       ],
-      "training_time_s": 3.5,
-      "inference_time_s": 0.0
+      "training_time_s": 3.658,
+      "inference_time_s": 5.3e-05,
+      "description": "Random Forest Classifier (150 Bagged Decision Trees)"
     }
   },
-  "best_model": "catboost",
+  "best_model": "random_forest",
   "feature_order": [
     "permission_risk",
     "review_risk",
@@ -115,5 +38,5 @@
     "icon_similarity_risk",
     "metadata_risk"
   ],
-  "last_trained_at": "2026-10-10T11:42:04.973937"
+  "last_trained_at": "2026-11-19T19:15:57.358965"
 }

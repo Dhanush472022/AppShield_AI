@@ -4,13 +4,14 @@ then deletes it — per the spec: "downloads temporarily, analyzes, deletes
 file, stores only extracted features."
 """
 import hashlib
+import ipaddress
+import socket
 import uuid
 from pathlib import Path
 from typing import Optional, Callable
+from urllib.parse import urlparse, urljoin
 
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+import httpx
 
 from app.config import settings
 
@@ -64,20 +65,18 @@ def _stream_to_file(
     last_callback_time = 0.0
 
     with open(dest, "wb") as f:
-        for chunk in response.iter_content(chunk_size=CHUNK_SIZE):
+        for chunk in response.iter_bytes(chunk_size=CHUNK_SIZE):
             if time.time() > deadline:
                 raise TimeoutError(
                     f"APK download timed out after {MAX_DOWNLOAD_SECONDS}s. The remote server was too slow."
                 )
             if chunk:
                 if first_chunk:
-                    # Check ZIP magic header (APKs are ZIP files starting with PK\x03\x04)
+                    # Strict APK/ZIP magic signature check (PK\x03\x04 or empty ZIP PK\x05\x06)
                     if not chunk.startswith(b"PK\x03\x04") and not chunk.startswith(b"PK\x05\x06"):
-                        if b"<!DOCTYPE" in chunk[:100] or b"<html" in chunk[:100].lower():
-                            raise ValueError(
-                                "The URL points to a webpage instead of an APK binary. "
-                                "Please provide a direct .apk download link."
-                            )
+                        raise ValueError(
+                            "The URL did not return a valid Android APK binary (missing ZIP/APK signature)."
+                        )
                     first_chunk = False
 
                 total_bytes += len(chunk)
@@ -99,6 +98,40 @@ def _stream_to_file(
             pass
 
 
+def _validate_public_http_url(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Only valid http:// or https:// APK URLs are supported.")
+
+    host = parsed.hostname.strip().lower()
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local") or host.endswith(".internal"):
+        raise ValueError("Downloading APKs from local or internal hostnames is blocked for security.")
+
+    try:
+        addr_infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise ValueError(f"Could not resolve remote host '{host}'.") from exc
+
+    for info in addr_infos:
+        ip_str = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            ):
+                raise ValueError("Downloading APKs from private, loopback, or metadata IP addresses is blocked.")
+        except ValueError as val_err:
+            if "blocked" in str(val_err):
+                raise
+            continue
+    return raw_url
+
+
 def download_apk(
     url: str,
     progress_callback: Optional[Callable[[int, Optional[int]], None]] = None,
@@ -107,49 +140,54 @@ def download_apk(
     if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
         clean_url = f"https://{clean_url}"
 
+    _validate_public_http_url(clean_url)
     dest = settings.TEMP_APK_DIR / f"{uuid.uuid4().hex}.apk"
-    session = requests.Session()
-    
-    # 1 retry with fast backoff to prevent hanging on unreachable hosts
-    retries = Retry(
-        total=1,
-        connect=1,
-        read=1,
-        backoff_factor=0.2,
-        status_forcelist=[500, 502, 503, 504],
-        allowed_methods=["GET"],
-    )
-    session.mount("http://", HTTPAdapter(max_retries=retries))
-    session.mount("https://", HTTPAdapter(max_retries=retries))
-    
+
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
         "Connection": "keep-alive",
     }
-    
+
     deadline = time.time() + MAX_DOWNLOAD_SECONDS
 
-    # Initial notification
     if progress_callback:
         try:
             progress_callback(0, None)
         except Exception:
             pass
 
+    timeout = httpx.Timeout(connect=25.0, read=60.0, write=30.0, pool=30.0)
+    retryable_statuses = (500, 502, 503, 504)
+
     try:
-        try:
-            with session.get(clean_url, stream=True, timeout=(25, 60), headers=headers, verify=True, allow_redirects=True) as r:
-                r.raise_for_status()
-                _stream_to_file(r, dest, deadline, progress_callback)
-            return dest
-        except requests.exceptions.SSLError:
-            logger.warning(f"SSL verification failed for {clean_url}, retrying without verification")
-            with session.get(clean_url, stream=True, timeout=(25, 60), headers=headers, verify=False, allow_redirects=True) as r:
-                r.raise_for_status()
-                _stream_to_file(r, dest, deadline, progress_callback)
-            return dest
+        with httpx.Client(timeout=timeout, verify=True, follow_redirects=False, headers=headers) as client:
+            current_url = clean_url
+            for _hop in range(6):
+                _validate_public_http_url(current_url)
+                for attempt in range(2):
+                    try:
+                        with client.stream("GET", current_url) as r:
+                            if r.is_redirect or r.status_code in (301, 302, 303, 307, 308):
+                                loc = r.headers.get("location")
+                                if not loc:
+                                    raise ValueError("Remote server returned a redirect without a Location header.")
+                                current_url = urljoin(current_url, loc)
+                                break
+                            if r.status_code in retryable_statuses and attempt == 0:
+                                time.sleep(0.2)
+                                continue
+                            r.raise_for_status()
+                            _stream_to_file(r, dest, deadline, progress_callback)
+                            return dest
+                    except (httpx.ConnectError, httpx.ReadTimeout):
+                        if attempt == 0 and time.time() < deadline:
+                            time.sleep(0.2)
+                            continue
+                        raise
+
+            raise ValueError("Too many redirects while downloading APK.")
     except Exception:
         cleanup(dest)
         raise

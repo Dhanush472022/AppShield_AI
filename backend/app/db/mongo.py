@@ -10,6 +10,9 @@ Supports:
 import copy
 import json
 import logging
+import os
+import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -55,6 +58,16 @@ def _doc_matches(doc: dict, query: Optional[dict]) -> bool:
             if "$ne" in v:
                 if val == v["$ne"] or str(val) == str(v["$ne"]):
                     return False
+            if "$regex" in v:
+                import re
+                pattern = v["$regex"]
+                flags = re.IGNORECASE if v.get("$options") == "i" else 0
+                if not re.search(pattern, str(val or ""), flags):
+                    return False
+            if "$exists" in v:
+                exists = k in doc and doc[k] is not None
+                if bool(v["$exists"]) != exists:
+                    return False
         else:
             if val != v and str(val) != str(v):
                 return False
@@ -75,10 +88,10 @@ def _apply_projection(doc: dict, projection: Optional[dict]) -> dict:
     included = {}
     for k, v in projection.items():
         if v == 1 and k in doc:
-            included[k] = doc[k]
+            included[k] = copy.deepcopy(doc[k])
     if "_id" not in projection or projection["_id"] == 1:
         if "_id" in doc:
-            included["_id"] = doc["_id"]
+            included["_id"] = copy.deepcopy(doc["_id"])
     return included
 
 
@@ -113,142 +126,191 @@ class LocalCursor:
 # Embedded File-Backed Collection (Zero-Setup Fallback)
 # ---------------------------------------------------------------------------
 
+class _UpdateResult:
+    def __init__(self, matched_count: int = 0, modified_count: int = 0, upserted_id=None):
+        self.matched_count = matched_count
+        self.modified_count = modified_count
+        self.upserted_id = upserted_id
+        self.acknowledged = True
+
+
 class LocalFileCollection:
-    """JSON file-backed persistent collection that mirrors PyMongo interface."""
+    """Thread-safe JSON file-backed persistent collection that mirrors PyMongo interface."""
     def __init__(self, name: str, filepath: Path):
         self.name = name
         self.filepath = filepath
+        self._lock = threading.RLock()
         self._data: Dict[str, dict] = {}
         self._load()
 
     def _load(self):
-        if self.filepath.exists():
-            try:
-                content = self.filepath.read_text(encoding="utf-8")
-                raw = json.loads(content) if content.strip() else {}
-                if isinstance(raw, dict):
-                    self._data = raw
-                elif isinstance(raw, list):
-                    self._data = {
-                        str(doc.get("id") or doc.get("scan_id") or doc.get("user_id") or i): doc
-                        for i, doc in enumerate(raw)
-                    }
-            except Exception as exc:
-                logger.debug(f"Could not load local collection {self.name}: {exc}")
+        with self._lock:
+            if self.filepath.exists():
+                try:
+                    content = self.filepath.read_text(encoding="utf-8")
+                    raw = json.loads(content) if content.strip() else {}
+                    if isinstance(raw, dict):
+                        self._data = raw
+                    elif isinstance(raw, list):
+                        self._data = {
+                            str(doc.get("id") or doc.get("scan_id") or doc.get("user_id") or i): doc
+                            for i, doc in enumerate(raw)
+                        }
+                except Exception as exc:
+                    logger.debug(f"Could not load local collection {self.name}: {exc}")
+                    self._data = {}
+            else:
                 self._data = {}
-        else:
-            self._data = {}
 
     def _save(self):
-        try:
-            self.filepath.parent.mkdir(parents=True, exist_ok=True)
-            self.filepath.write_text(json.dumps(self._data, indent=2, default=str), encoding="utf-8")
-        except Exception as exc:
-            logger.warning(f"Could not save local collection {self.name}: {exc}")
+        with self._lock:
+            try:
+                self.filepath.parent.mkdir(parents=True, exist_ok=True)
+                payload = json.dumps(self._data, indent=2, default=str)
+                fd, tmp_path = tempfile.mkstemp(
+                    prefix=f".{self.name}_",
+                    suffix=".tmp",
+                    dir=str(self.filepath.parent),
+                )
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+                        tmp_f.write(payload)
+                    os.replace(tmp_path, self.filepath)
+                except Exception:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                    raise
+            except Exception as exc:
+                logger.warning(f"Could not save local collection {self.name}: {exc}")
+
+    @staticmethod
+    def _apply_update_ops(doc: dict, update: dict):
+        if "$set" in update:
+            doc.update(copy.deepcopy(update["$set"]))
+        if "$unset" in update:
+            for k in update["$unset"]:
+                doc.pop(k, None)
+        if "$inc" in update:
+            for k, delta in update["$inc"].items():
+                curr = doc.get(k, 0)
+                if isinstance(curr, (int, float)) and not isinstance(curr, bool):
+                    doc[k] = curr + delta
+                else:
+                    doc[k] = delta
 
     def find_one(self, filter: Optional[dict] = None, projection: Optional[dict] = None) -> Optional[dict]:
-        for doc in self._data.values():
-            if _doc_matches(doc, filter):
-                return _apply_projection(doc, projection)
-        return None
+        with self._lock:
+            for doc in list(self._data.values()):
+                if _doc_matches(doc, filter):
+                    return _apply_projection(doc, projection)
+            return None
 
     def find(self, filter: Optional[dict] = None, projection: Optional[dict] = None) -> LocalCursor:
-        matched = []
-        for doc in self._data.values():
-            if _doc_matches(doc, filter):
-                matched.append(_apply_projection(doc, projection))
-        return LocalCursor(matched)
+        with self._lock:
+            matched = []
+            for doc in list(self._data.values()):
+                if _doc_matches(doc, filter):
+                    matched.append(_apply_projection(doc, projection))
+            return LocalCursor(matched)
 
     def insert_one(self, doc: dict):
-        d = copy.deepcopy(doc)
-        doc_id = str(d.get("_id") or d.get("scan_id") or d.get("user_id") or uuid.uuid4())
-        d["_id"] = doc_id
-        self._data[doc_id] = d
-        self._save()
+        with self._lock:
+            d = copy.deepcopy(doc)
+            doc_id = str(d.get("_id") or d.get("scan_id") or d.get("user_id") or uuid.uuid4())
+            d["_id"] = doc_id
+            self._data[doc_id] = d
+            self._save()
 
-        class _InsertRes:
-            inserted_id = doc_id
+            class _InsertRes:
+                inserted_id = doc_id
 
-        return _InsertRes()
+            return _InsertRes()
 
     def update_one(self, filter: dict, update: dict, upsert: bool = False):
-        for doc in list(self._data.values()):
-            if _doc_matches(doc, filter):
-                if "$set" in update:
-                    doc.update(update["$set"])
-                if "$unset" in update:
-                    for k in update["$unset"]:
-                        doc.pop(k, None)
-                self._save()
-                return
-        if upsert:
-            new_doc = {}
-            for k, v in filter.items():
-                if not k.startswith("$"):
-                    new_doc[k] = v
-            if "$setOnInsert" in update:
-                new_doc.update(update["$setOnInsert"])
-            if "$set" in update:
-                new_doc.update(update["$set"])
-            self.insert_one(new_doc)
+        with self._lock:
+            for doc in list(self._data.values()):
+                if _doc_matches(doc, filter):
+                    self._apply_update_ops(doc, update)
+                    self._save()
+                    return _UpdateResult(matched_count=1, modified_count=1)
+            if upsert:
+                new_doc = {}
+                for k, v in filter.items():
+                    if not k.startswith("$") and not isinstance(v, dict):
+                        new_doc[k] = copy.deepcopy(v)
+                if "$setOnInsert" in update:
+                    new_doc.update(copy.deepcopy(update["$setOnInsert"]))
+                self._apply_update_ops(new_doc, update)
+                res = self.insert_one(new_doc)
+                return _UpdateResult(matched_count=0, modified_count=0, upserted_id=res.inserted_id)
+            return _UpdateResult(matched_count=0, modified_count=0)
 
     def update_many(self, filter: dict, update: dict):
-        for doc in list(self._data.values()):
-            if _doc_matches(doc, filter):
-                if "$set" in update:
-                    doc.update(update["$set"])
-                if "$unset" in update:
-                    for k in update["$unset"]:
-                        doc.pop(k, None)
-        self._save()
+        with self._lock:
+            matched = 0
+            for doc in list(self._data.values()):
+                if _doc_matches(doc, filter):
+                    self._apply_update_ops(doc, update)
+                    matched += 1
+            if matched > 0:
+                self._save()
+            return _UpdateResult(matched_count=matched, modified_count=matched)
 
     def replace_one(self, filter: dict, replacement: dict, upsert: bool = False):
-        d = copy.deepcopy(replacement)
-        for doc_id, doc in list(self._data.items()):
-            if _doc_matches(doc, filter):
-                d["_id"] = doc.get("_id") or doc_id
-                self._data[doc_id] = d
-                self._save()
-                return
-        if upsert:
-            self.insert_one(d)
+        with self._lock:
+            d = copy.deepcopy(replacement)
+            for doc_id, doc in list(self._data.items()):
+                if _doc_matches(doc, filter):
+                    d["_id"] = doc.get("_id") or doc_id
+                    self._data[doc_id] = d
+                    self._save()
+                    return _UpdateResult(matched_count=1, modified_count=1)
+            if upsert:
+                res = self.insert_one(d)
+                return _UpdateResult(matched_count=0, modified_count=0, upserted_id=res.inserted_id)
+            return _UpdateResult(matched_count=0, modified_count=0)
 
     def delete_one(self, filter: dict):
-        count = 0
-        for doc_id, doc in list(self._data.items()):
-            if _doc_matches(doc, filter):
-                del self._data[doc_id]
-                count = 1
-                self._save()
-                break
+        with self._lock:
+            count = 0
+            for doc_id, doc in list(self._data.items()):
+                if _doc_matches(doc, filter):
+                    del self._data[doc_id]
+                    count = 1
+                    self._save()
+                    break
 
-        class _DeleteResult:
-            deleted_count = count
-            acknowledged = True
+            class _DeleteResult:
+                deleted_count = count
+                acknowledged = True
 
-        return _DeleteResult()
+            return _DeleteResult()
 
     def delete_many(self, filter: Optional[dict] = None):
-        if not filter:
-            count = len(self._data)
-            self._data.clear()
-        else:
-            to_del = [doc_id for doc_id, doc in list(self._data.items()) if _doc_matches(doc, filter)]
-            for doc_id in to_del:
-                del self._data[doc_id]
-            count = len(to_del)
-        self._save()
+        with self._lock:
+            if not filter:
+                count = len(self._data)
+                self._data.clear()
+            else:
+                to_del = [doc_id for doc_id, doc in list(self._data.items()) if _doc_matches(doc, filter)]
+                for doc_id in to_del:
+                    del self._data[doc_id]
+                count = len(to_del)
+            self._save()
 
-        class _DeleteResult:
-            deleted_count = count
-            acknowledged = True
+            class _DeleteResult:
+                deleted_count = count
+                acknowledged = True
 
-        return _DeleteResult()
+            return _DeleteResult()
 
     def count_documents(self, filter: Optional[dict] = None) -> int:
-        if not filter:
-            return len(self._data)
-        return sum(1 for doc in self._data.values() if _doc_matches(doc, filter))
+        with self._lock:
+            if not filter:
+                return len(self._data)
+            return sum(1 for doc in list(self._data.values()) if _doc_matches(doc, filter))
 
     def create_index(self, *args, **kwargs):
         return None
@@ -257,19 +319,28 @@ class LocalFileCollection:
 class LocalFileDB:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
+        self._lock = threading.RLock()
         self._collections: Dict[str, LocalFileCollection] = {}
 
     def __getitem__(self, name: str) -> LocalFileCollection:
-        if name not in self._collections:
-            filepath = self.data_dir / f"{name}.json"
-            if name == "scans":
-                filepath = self.data_dir / "recent_scans.json"
-            elif name == "users":
-                filepath = self.data_dir / "local_users.json"
-            elif name == "reports":
-                filepath = self.data_dir / "local_reports.json"
-            self._collections[name] = LocalFileCollection(name, filepath)
-        return self._collections[name]
+        with self._lock:
+            if name not in self._collections:
+                filepath = self.data_dir / f"local_{name}.json"
+                if name == "scans":
+                    filepath = self.data_dir / "local_scans.json"
+                    # Migrate legacy recent_scans.json on first run if local_scans.json does not exist
+                    legacy = self.data_dir / "recent_scans.json"
+                    if not filepath.exists() and legacy.exists():
+                        try:
+                            filepath.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+                        except Exception:
+                            pass
+                elif name == "users":
+                    filepath = self.data_dir / "local_users.json"
+                elif name == "reports":
+                    filepath = self.data_dir / "local_reports.json"
+                self._collections[name] = LocalFileCollection(name, filepath)
+            return self._collections[name]
 
     def list_collection_names(self) -> List[str]:
         return list(self._collections.keys()) or ["scans", "users", "reports"]
@@ -285,16 +356,20 @@ class LocalFileDB:
 def _is_placeholder_url(url: str) -> bool:
     if not url:
         return True
+    url_stripped = url.strip().lower()
+    if url_stripped in ("local", "none", "false", "disabled", "embedded", "sqlite"):
+        return True
     return "<username>" in url or "<password>" in url or "<cluster-address>" in url or "<" in url
 
 
 _local_db_instance = LocalFileDB(settings.DATASET_ROOT)
 _client: Optional[MongoClient] = None
+_client_lock = threading.RLock()
 _last_ping_time: float = 0.0
 _last_ping_status: bool = False
 
 
-def _try_connect_mongo(url: str, timeout_ms: int = 1500) -> Optional[MongoClient]:
+def _try_connect_mongo(url: str, timeout_ms: int = 500) -> Optional[MongoClient]:
     if _is_placeholder_url(url):
         return None
     kwargs = {"serverSelectionTimeoutMS": timeout_ms}
@@ -305,34 +380,55 @@ def _try_connect_mongo(url: str, timeout_ms: int = 1500) -> Optional[MongoClient
             kwargs["tlsCAFile"] = certifi.where()
         except ImportError:
             pass
+    client: Optional[MongoClient] = None
     try:
         client = MongoClient(url, **kwargs)
         client.admin.command("ping")
         return client
     except Exception as exc:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
         logger.debug(f"MongoDB ping check failed on {url}: {exc}")
         return None
 
 
-def get_active_mongo_client() -> Optional[MongoClient]:
+def get_active_mongo_client(force: bool = False) -> Optional[MongoClient]:
     global _client, _last_ping_time, _last_ping_status
-    now = time.time()
-    if now - _last_ping_time < 30.0:
-        if _last_ping_status and _client is not None:
+    with _client_lock:
+        now = time.time()
+        if not force and (now - _last_ping_time < 30.0):
+            if _last_ping_status and _client is not None:
+                return _client
+            elif not _last_ping_status:
+                return None
+
+        tested = _try_connect_mongo(settings.MONGO_URL, timeout_ms=400)
+        _last_ping_time = now
+        if tested:
+            if _client is not None and _client is not tested:
+                try:
+                    _client.close()
+                except Exception:
+                    pass
+            _client = tested
+            _last_ping_status = True
             return _client
-        elif not _last_ping_status:
+        else:
+            if _client is not None:
+                try:
+                    _client.close()
+                except Exception:
+                    pass
+            _client = None
+            _last_ping_status = False
             return None
 
-    tested = _try_connect_mongo(settings.MONGO_URL, timeout_ms=1000)
-    _last_ping_time = now
-    if tested:
-        _client = tested
-        _last_ping_status = True
-        return _client
-    else:
-        _client = None
-        _last_ping_status = False
-        return None
+
+def is_local_db_active() -> bool:
+    return _is_placeholder_url(settings.MONGO_URL)
 
 
 def is_mongo_connected() -> bool:
@@ -340,13 +436,13 @@ def is_mongo_connected() -> bool:
 
 
 def ping_mongo(force: bool = False) -> bool:
-    """Test connection to MongoDB server. Cached for 15s to keep API responses fast."""
+    """Test connection to MongoDB server. Cached for 15s unless force=True."""
     global _last_ping_time, _last_ping_status
     now = time.time()
     if not force and (now - _last_ping_time < 15.0):
         return _last_ping_status
 
-    cli = get_active_mongo_client()
+    cli = get_active_mongo_client(force=force)
     _last_ping_time = now
     _last_ping_status = cli is not None
     return _last_ping_status
@@ -463,10 +559,9 @@ def seed_default_scans() -> bool:
 def seed_default_users() -> bool:
     """Ensure system administrator (and optional designated admin if specified) are populated with admin role."""
     try:
-        from passlib.context import CryptContext
+        from app.utils.security import hash_password
         from datetime import datetime, timezone
 
-        pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
         admin_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
         now_iso = datetime.now(timezone.utc).isoformat()
         admin_emails = [admin_email]
@@ -486,7 +581,7 @@ def seed_default_users() -> bool:
                     "updated_at": now_iso,
                 },
                 "$setOnInsert": {
-                    "hashed_password": pwd_context.hash(settings.ADMIN_PASSWORD),
+                    "hashed_password": hash_password(settings.ADMIN_PASSWORD),
                     "created_at": now_iso,
                 },
             },
@@ -512,7 +607,7 @@ def seed_default_users() -> bool:
                         "updated_at": now_iso,
                     },
                     "$setOnInsert": {
-                        "hashed_password": pwd_context.hash(settings.ADMIN_PASSWORD),
+                        "hashed_password": hash_password(settings.ADMIN_PASSWORD),
                         "created_at": now_iso,
                     },
                 },
@@ -542,6 +637,8 @@ def init_db() -> bool:
         scans_collection.create_index("apk_sha256", sparse=True)
         scans_collection.create_index([("scanned_at", -1)])
         scans_collection.create_index("user_email")
+        scans_collection.create_index([("user_email", 1), ("scanned_at", -1)])
+        scans_collection.create_index([("user_id", 1), ("scanned_at", -1)])
 
         users_collection.create_index("username", unique=True, sparse=True)
         users_collection.create_index("email", unique=True, sparse=True)

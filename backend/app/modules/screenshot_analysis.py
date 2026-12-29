@@ -6,11 +6,12 @@ hashing (swap for a fine-tuned CNN/CLIP classifier in production).
 """
 from typing import Dict, List, Optional
 import io
-import cv2
+import threading
 import numpy as np
 from PIL import Image
 from pathlib import Path
-import hashlib
+
+from app.modules.icon_similarity import _dct2_32
 
 try:
     from app.config import settings
@@ -19,38 +20,26 @@ except ImportError:
     DATASET_ROOT = Path(__file__).resolve().parent.parent.parent.parent / "datasets"
 
 
-def get_phash(image_bytes: bytes) -> str:
+def get_phash(image_bytes: bytes) -> Optional[str]:
     try:
-        # Load image with PIL, convert to OpenCV format
-        img = Image.open(io.BytesIO(image_bytes)).convert("L")  # Grayscale
-        # Convert to OpenCV
-        img_np = np.array(img)
-        # Resize to 32x32 for pHash
-        img_resized = cv2.resize(img_np, (32, 32), interpolation=cv2.INTER_AREA)
-        # Compute DCT
-        dct = cv2.dct(np.float32(img_resized))  # type: ignore
-        # Take top-left 8x8 coefficients
+        # Load image with PIL and compute 64-bit DCT perceptual hash via NumPy
+        with Image.open(io.BytesIO(image_bytes)) as raw:
+            img_resized = raw.convert("L").resize((32, 32), Image.Resampling.BOX)
+            dct = _dct2_32(np.asarray(img_resized, dtype=np.float32))
         dct_low = dct[:8, :8]
-        # Compute median
         median = np.median(dct_low)
-        # Generate hash
-        phash = []
-        for i in range(8):
-            for j in range(8):
-                phash.append("1" if dct_low[i, j] > median else "0")
-        # Convert to hex string
-        phash_str = hex(int("".join(phash), 2))[2:].zfill(16)
-        return phash_str
-    except Exception as e:
-        # Fallback to MD5 hash if anything fails
-        return hashlib.md5(image_bytes).hexdigest()
+        phash = ["1" if dct_low[i, j] > median else "0" for i in range(8) for j in range(8)]
+        return hex(int("".join(phash), 2))[2:].zfill(16)
+    except Exception:
+        return None
 
 
 def hamming_distance(hash1: str, hash2: str) -> int:
-    # Convert hex to binary
+    # Enforce 64-bit pHash length parity
+    if len(hash1) != 16 or len(hash2) != 16:
+        return 64
     bin1 = bin(int(hash1, 16))[2:].zfill(64)
     bin2 = bin(int(hash2, 16))[2:].zfill(64)
-    # Compute Hamming distance
     return sum(c1 != c2 for c1, c2 in zip(bin1, bin2))
 
 
@@ -63,24 +52,26 @@ def load_trusted_screenshot_db() -> List[str]:
                 try:
                     img_bytes = img_path.read_bytes()
                     phash = get_phash(img_bytes)
-                    trusted_hashes.append(phash)
+                    if phash:
+                        trusted_hashes.append(phash)
                 except Exception:
                     continue
     return trusted_hashes
 
 
-# Initialize trusted hashes on import (or lazily)
-_trusted_hashes = None
+_trusted_hashes_lock = threading.RLock()
+_trusted_hashes: Optional[List[str]] = None
 
 
 def analyze_screenshots(screenshots: List[bytes], trusted_hashes: Optional[List[str]] = None) -> Dict:
     global _trusted_hashes
     if trusted_hashes is None:
-        if _trusted_hashes is None:
-            _trusted_hashes = load_trusted_screenshot_db()
-        trusted_hashes = _trusted_hashes
+        with _trusted_hashes_lock:
+            if _trusted_hashes is None:
+                _trusted_hashes = load_trusted_screenshot_db()
+            trusted_hashes = _trusted_hashes
 
-    hashes = [get_phash(s) for s in screenshots]
+    hashes = [h for h in (get_phash(s) for s in screenshots) if h]
 
     clone_hits = 0
     for h in hashes:
@@ -102,6 +93,7 @@ def analyze_screenshots(screenshots: List[bytes], trusted_hashes: Optional[List[
     return {
         "module": "screenshot_analysis",
         "score": round(risk, 4),
-        "screenshots_analyzed": len(screenshots),
+        "screenshots_analyzed": len(hashes),
+        "reference_count": len(trusted_hashes),
         "reasons": reasons,
     }

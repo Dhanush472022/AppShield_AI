@@ -24,6 +24,9 @@ import {
 const EMOJI_TOKEN_REGEX =
   /(🟢|🟡|🔴|🚨|⚠️|⚠|💡|⏱️|⏱|✅|✓|✔|❌|✖|🛡️|🛡|🔍|🔎|⚡|✨|📱|🔒|🔓|🔥|ℹ️|ℹ|[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}])/gu;
 
+const EMOJI_TEST_REGEX =
+  /^(?:🟢|🟡|🔴|🚨|⚠️|⚠|💡|⏱️|⏱|✅|✓|✔|❌|✖|🛡️|🛡|🔍|🔎|⚡|✨|📱|🔒|🔓|🔥|ℹ️|ℹ|[\u{1F300}-\u{1F9FF}]|[\u{2600}-\u{26FF}]|[\u{2700}-\u{27BF}])$/u;
+
 function renderEmojiAsSvg(emojiChar: string, key: string | number): React.ReactNode {
   switch (emojiChar) {
     case "🟢":
@@ -158,7 +161,7 @@ function renderContentWithSvgIcons(text: string): React.ReactNode {
 
   return parts.map((part, index) => {
     if (!part) return null;
-    if (EMOJI_TOKEN_REGEX.test(part)) {
+    if (EMOJI_TEST_REGEX.test(part)) {
       return renderEmojiAsSvg(part, index);
     }
     return <React.Fragment key={index}>{part}</React.Fragment>;
@@ -194,7 +197,7 @@ type Block =
   | { type: "table"; data: TableData };
 
 const INLINE_REGEX =
-  /(\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|__[^_]+?__|`[^`]+?`|\*[^*]+?\*|_[^_]+?_|\[[^\]]+?\]\([^)]+?\))/g;
+  /(\*\*\*[^*]+?\*\*\*|\*\*[^*]+?\*\*|__[^_]+?__|`[^`]+?`|\*[^*]+?\*|(?<!\w)_[^_\s][^_]*?_(?!\w)|\[[^\]]+?\]\([^)]+?\))/g;
 
 function parseInlineTokens(text: string): InlineToken[] {
   if (!text) return [];
@@ -458,11 +461,23 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
             {token.content}
           </code>
         );
-      case "link":
+      case "link": {
+        const href = (token.href || "").trim();
+        const isSafeUrl =
+          /^https?:\/\//i.test(href) ||
+          /^mailto:/i.test(href) ||
+          (href.startsWith("/") && !href.startsWith("//"));
+        if (!isSafeUrl) {
+          return (
+            <React.Fragment key={idx}>
+              {renderContentWithSvgIcons(token.text)}
+            </React.Fragment>
+          );
+        }
         return (
           <a
             key={idx}
-            href={token.href}
+            href={href}
             target="_blank"
             rel="noopener noreferrer"
             className={`underline font-medium break-all ${
@@ -474,6 +489,7 @@ function renderInline(tokens: InlineToken[], isUser: boolean) {
             {renderContentWithSvgIcons(token.text)}
           </a>
         );
+      }
       case "text":
       default:
         return (
@@ -588,7 +604,7 @@ export function ChatMarkdown({ content, isUser = false }: ChatMarkdownProps) {
                         className={
                           rIdx % 2 === 1
                             ? isUser
-                              ? "bg-slate-850"
+                              ? "bg-slate-800/60"
                               : "bg-slate-50/50"
                             : ""
                         }

@@ -2,44 +2,76 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Shield } from "lucide-react";
 import { api } from "@/lib/api";
+
+function getSafeNextPath(raw: string | null): string {
+  if (!raw) return "/dashboard";
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) {
+    return trimmed;
+  }
+  return "/dashboard";
+}
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [ready, setReady] = useState(false);
+  const isLogin = pathname === "/login" || pathname === "/signup";
+  const [authorized, setAuthorized] = useState<boolean>(false);
 
   useEffect(() => {
-    let authenticated = api.isAdminAuthenticated();
-    const isLogin = pathname === "/login";
-    const next = searchParams.get("next");
-
-    if (!authenticated) {
-      const explicitlyLoggedOut = typeof window !== "undefined" && window.sessionStorage.getItem("appshield_logged_out");
-      if (!explicitlyLoggedOut && typeof window !== "undefined") {
-        window.localStorage.setItem("appshield_admin_token", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiAiYWRtaW5AYXBwc2hpZWxkLmFpIiwgImVtYWlsIjogImFkbWluQGFwcHNoaWVsZC5haSIsICJ1c2VybmFtZSI6ICJhZG1pbiIsICJyb2xlIjogInN1cGVyX2FkbWluIiwgImV4cCI6IDk5OTk5OTk5OTl9.dev");
-        authenticated = true;
-      }
-    }
+    let active = true;
+    const authenticated = api.isAdminAuthenticated();
+    const next = getSafeNextPath(searchParams.get("next"));
+    const hasPendingOAuth = Boolean(
+      searchParams.get("oauth_code") || searchParams.get("token")
+    );
 
     if (!authenticated && !isLogin) {
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      setAuthorized(false);
+      router.replace(`/login?next=${encodeURIComponent(pathname || "/dashboard")}`);
       return;
     }
 
-    if (authenticated && isLogin) {
-      router.replace(next || "/dashboard");
+    if (authenticated && isLogin && !hasPendingOAuth) {
+      setAuthorized(false);
+      router.replace(next);
       return;
     }
 
-    setReady(true);
-  }, [pathname, router, searchParams]);
+    setAuthorized(true);
 
-  if (!ready && pathname === "/login") {
+    // Verify stored token against backend; if backend returns 401, handle() clears it and we redirect.
+    if (authenticated && !isLogin) {
+      api
+        .getCurrentUser(false)
+        .then(() => {
+          if (active && !api.isAdminAuthenticated()) {
+            setAuthorized(false);
+            router.replace(`/login?next=${encodeURIComponent(pathname || "/dashboard")}`);
+          }
+        })
+        .catch(() => {
+          // Ignore transient offline/network errors while backend is booting
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [pathname, searchParams, router, isLogin]);
+
+  if (!isLogin && !authorized) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center text-sm font-medium text-slate-500">
-        Loading AppShield AI...
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center gap-3">
+        <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+          <Shield size={18} className="animate-pulse" />
+        </div>
+        <span className="text-xs font-medium text-slate-500 font-mono">
+          Loading AppShield AI workspace...
+        </span>
       </div>
     );
   }

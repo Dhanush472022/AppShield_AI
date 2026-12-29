@@ -1,6 +1,6 @@
 import logging
 from typing import Dict, Set, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from app.config import settings
 
@@ -30,7 +30,7 @@ def _get_disposable_domains() -> Set[str]:
     return _DISPOSABLE_DOMAINS_CACHE
 
 
-def analyze_developer(developer_info: Dict) -> Dict:
+def analyze_developer(developer_info: Optional[Dict]) -> Dict:
     """
     developer_info expected shape:
     {
@@ -39,10 +39,11 @@ def analyze_developer(developer_info: Dict) -> Dict:
         "email": str, "website": str
     }
     """
-    current_year = datetime.utcnow().year
+    developer_info = developer_info if isinstance(developer_info, dict) else {}
+    current_year = datetime.now(timezone.utc).year
     account_created_year = developer_info.get("account_created_year")
     account_age = None
-    if isinstance(account_created_year, int):
+    if isinstance(account_created_year, int) and not isinstance(account_created_year, bool):
         account_age = max(0, current_year - account_created_year)
 
     risk = 0.0
@@ -58,8 +59,8 @@ def analyze_developer(developer_info: Dict) -> Dict:
             reasons.append("Developer account is relatively new (under 2 years).")
 
     # 2. Portfolio breadth
-    total_apps = developer_info.get("total_apps")
-    if total_apps is not None and total_apps <= 1:
+    raw_total_apps = developer_info.get("total_apps")
+    if isinstance(raw_total_apps, (int, float)) and not isinstance(raw_total_apps, bool) and raw_total_apps <= 1:
         risk += 0.15
         reasons.append("Developer has published only one app.")
 
@@ -69,14 +70,15 @@ def analyze_developer(developer_info: Dict) -> Dict:
         reasons.append("Developer identity is not verified by the store.")
 
     # 4. Rating history
-    avg_rating = developer_info.get("average_rating")
-    if avg_rating is not None and avg_rating < 3.0:
+    raw_avg_rating = developer_info.get("average_rating")
+    if isinstance(raw_avg_rating, (int, float)) and not isinstance(raw_avg_rating, bool) and raw_avg_rating < 3.0:
         risk += 0.15
         reasons.append("Developer's other apps have low average ratings.")
 
     # 5. Prior enforcement history
-    prior_takedowns = developer_info.get("prior_takedowns")
-    if prior_takedowns is not None and prior_takedowns > 0:
+    raw_takedowns = developer_info.get("prior_takedowns")
+    if isinstance(raw_takedowns, (int, float)) and not isinstance(raw_takedowns, bool) and raw_takedowns > 0:
+        prior_takedowns = int(raw_takedowns)
         risk += min(0.3, prior_takedowns * 0.1)
         reasons.append(f"Developer has {prior_takedowns} prior app takedown(s) on record.")
 

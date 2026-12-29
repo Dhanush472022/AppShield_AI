@@ -6,7 +6,7 @@ Output: risk score (0-1) + human-readable reasons
 Real dataset to plug in: Kaggle "Android Permission Dataset for Malware
 Detection" or CICMalDroid2020 permission matrix (see /datasets/permissions/README.md)
 """
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 DANGEROUS_PERMISSIONS = {
     "android.permission.SEND_SMS", "android.permission.READ_SMS",
@@ -40,10 +40,18 @@ CATEGORY_PERMISSION_MISMATCH = {
 }
 
 
-def analyze_permissions(permissions: List[str], category: str = "Unknown") -> Dict:
-    total = len(permissions) or 1
-    perm_set = set(permissions)
-    dangerous = [p for p in permissions if p in DANGEROUS_PERMISSIONS]
+GAME_GENRES = {
+    "games", "action", "adventure", "arcade", "board", "card", "casino", "casual",
+    "educational", "music", "puzzle", "racing", "role playing", "simulation",
+    "sports", "strategy", "trivia", "word",
+}
+
+
+def analyze_permissions(permissions: Optional[List[str]] = None, category: str = "Unknown") -> Dict:
+    clean_perms = [str(p) for p in (permissions or []) if p]
+    perm_set = set(clean_perms)
+    total = len(perm_set) or 1
+    dangerous = sorted(p for p in perm_set if p in DANGEROUS_PERMISSIONS)
 
     # Detect high-threat sideload vectors
     critical_hits = []
@@ -53,7 +61,9 @@ def analyze_permissions(permissions: List[str], category: str = "Unknown") -> Di
             critical_hits.append((perm, desc))
             critical_weight += weight
 
-    mismatches = CATEGORY_PERMISSION_MISMATCH.get(category, set()) & perm_set
+    cat_norm = str(category or "Unknown").strip()
+    mapped_category = "Games" if cat_norm.lower() in GAME_GENRES else cat_norm
+    mismatches = CATEGORY_PERMISSION_MISMATCH.get(mapped_category, set()) & perm_set
     context_penalty = 0.15 * len(mismatches)
 
     # Anti-padding formula: Malware adds 50+ harmless permissions to dilute dangerous_ratio.

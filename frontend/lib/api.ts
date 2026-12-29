@@ -4,7 +4,20 @@
  */
 import { ScanResult } from "./types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const RAW_ENV_API_URL = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+const API_BASE = (() => {
+  if (RAW_ENV_API_URL) {
+    return RAW_ENV_API_URL.replace("localhost", "127.0.0.1").replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const h = window.location.hostname;
+    if (h === "localhost" || h === "127.0.0.1") {
+      return "http://127.0.0.1:8000";
+    }
+    return "";
+  }
+  return "http://127.0.0.1:8000";
+})();
 const ADMIN_TOKEN_KEY = "appshield_admin_token";
 
 function getAdminToken() {
@@ -137,30 +150,22 @@ export function getCurrentScopedEmail(): string {
  */
 export function isRescannablePlayStoreApp(scan?: ScanResult | null): boolean {
   if (!scan) return false;
-  const inputType = (scan.input_type || "").toLowerCase();
-  // Uploaded APK binaries and direct download link APKs are purged from sandbox after scanning
-  if (inputType === "apk_upload" || inputType === "apk_url") {
-    return false;
-  }
   const appNameLower = (scan.app_name || "").toLowerCase();
   const pkgLower = (scan.package_name || "").toLowerCase();
   const isWhatsAppClone = (appNameLower.includes("whatsapp") || pkgLower.includes("whatsapp")) && pkgLower !== "com.whatsapp";
   const isKnownMod =
     isWhatsAppClone ||
-    ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "mod", "hack", "cracked", "instander", "revanced", "lucky.patcher"].some(
+    ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "instander", "revanced", "lucky.patcher"].some(
       (term) => pkgLower.includes(term) || appNameLower.includes(term)
     );
   if (isKnownMod || scan.critical_override) {
     return false;
   }
-  const categoryLower = (scan.category || "").toLowerCase();
-  if (categoryLower.includes("sideload") || categoryLower.includes("unofficial") || categoryLower.includes("off-store")) {
-    return false;
-  }
-  if (scan.metadata?.is_sideload || scan.metadata?.is_mod) {
-    return false;
-  }
-  return inputType === "play_url" || inputType === "package_name";
+
+  // Any application possessing a valid Google Play Store URL or standard package identifier can be refreshed via real-time Play Store telemetry
+  const hasPlayUrl = Boolean(scan.metadata?.play_url || scan.input_type === "play_url");
+  const hasPackagePattern = /^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+$/.test(pkgLower);
+  return Boolean(hasPlayUrl || hasPackagePattern);
 }
 
 export function getUserStorageKey(userEmail?: string): string {
@@ -194,7 +199,7 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
           }
         }
       }
-    } catch {}
+    } catch { }
   } else {
     // Strictly load ONLY this user's storage bucket
     const key = getUserStorageKey(activeEmail);
@@ -206,45 +211,29 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
           for (const item of parsed) {
             if (item && item.scan_id) {
               const scanOwner = (item.user_email || item.scanned_by || "").trim().toLowerCase();
-              if (!scanOwner || scanOwner === activeEmail || (!activeEmail && scanOwner.includes("guest")) || (activeEmail.includes("guest") && scanOwner.includes("guest"))) {
+              if (scanOwner === activeEmail) {
                 scansMap.set(item.scan_id, item);
               }
             }
           }
         }
       }
-    } catch {}
+    } catch { }
 
-    // Check user-scoped and global session cache
+    // Check user-scoped session cache only
     try {
-      const sessionKeys = [`appshield_last_scan_${activeEmail}`, "appshield_last_scan"];
-      for (const sk of sessionKeys) {
-        const raw = window.sessionStorage.getItem(sk);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
+      const sessionKey = `appshield_last_scan_${activeEmail}`;
+      const raw = window.sessionStorage.getItem(sessionKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.scan_id && !scansMap.has(parsed.scan_id)) {
+          const scanOwner = (parsed.user_email || parsed.scanned_by || "").trim().toLowerCase();
+          if (scanOwner === activeEmail) {
             scansMap.set(parsed.scan_id, parsed);
           }
         }
       }
-    } catch {}
-
-    // Fallback: if user bucket is empty, inspect legacy history key
-    if (scansMap.size === 0) {
-      try {
-        const rawHistory = window.localStorage.getItem("appshield_scans_history");
-        if (rawHistory) {
-          const parsed = JSON.parse(rawHistory);
-          if (Array.isArray(parsed)) {
-            for (const item of parsed) {
-              if (item && item.scan_id) {
-                scansMap.set(item.scan_id, item);
-              }
-            }
-          }
-        }
-      } catch {}
-    }
+    } catch { }
   }
 
   const allScans = Array.from(scansMap.values());
@@ -254,7 +243,28 @@ export function getStoredScans(targetUserEmail?: string): ScanResult[] {
     return tb - ta;
   });
 
-  return allScans;
+  return deduplicateAppScans(allScans);
+}
+
+export function deduplicateAppScans(scans: ScanResult[]): ScanResult[] {
+  if (!Array.isArray(scans)) return [];
+  const seenPkgs = new Set<string>();
+  const seenIds = new Set<string>();
+  const deduped: ScanResult[] = [];
+
+  for (const s of scans) {
+    if (!s) continue;
+    const id = (s.scan_id || "").trim();
+    const pkg = (s.package_name || "").trim().toLowerCase();
+
+    if (id && seenIds.has(id)) continue;
+    if (pkg && seenPkgs.has(pkg)) continue;
+
+    if (id) seenIds.add(id);
+    if (pkg) seenPkgs.add(pkg);
+    deduped.push(s);
+  }
+  return deduped;
 }
 
 export function persistScanResult(scan: ScanResult, explicitEmail?: string) {
@@ -265,7 +275,6 @@ export function persistScanResult(scan: ScanResult, explicitEmail?: string) {
 
   try {
     // 1. Session storage user-specific keys
-    window.sessionStorage.setItem("appshield_last_scan", JSON.stringify(scan));
     window.sessionStorage.setItem(`appshield_last_scan_${owner}`, JSON.stringify(scan));
     window.sessionStorage.setItem(`appshield_scan_${scan.scan_id}`, JSON.stringify(scan));
 
@@ -278,15 +287,21 @@ export function persistScanResult(scan: ScanResult, explicitEmail?: string) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) existing = parsed;
       }
-    } catch {}
+    } catch { }
 
-    const filtered = existing.filter((s) => s.scan_id !== scan.scan_id);
-    const updated = [scan, ...filtered].slice(0, 100);
+    const scanPkg = (scan.package_name || "").trim().toLowerCase();
+    const filtered = existing.filter((s) => {
+      if (!s || s.scan_id === scan.scan_id) return false;
+      const sPkg = (s.package_name || "").trim().toLowerCase();
+      if (scanPkg && sPkg && scanPkg === sPkg) return false;
+      return true;
+    });
+    const updated = deduplicateAppScans([scan, ...filtered]).slice(0, 100);
     window.localStorage.setItem(key, JSON.stringify(updated));
 
     // Notify mounted components
     window.dispatchEvent(new Event("appshield_scans_updated"));
-  } catch {}
+  } catch { }
 }
 
 export function persistScansList(scans: ScanResult[], targetEmail?: string) {
@@ -312,7 +327,7 @@ export function persistScansList(scans: ScanResult[], targetEmail?: string) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) existing = parsed;
         }
-      } catch {}
+      } catch { }
 
       const map = new Map<string, ScanResult>();
       for (const s of ownerScans) map.set(s.scan_id, s);
@@ -320,17 +335,30 @@ export function persistScansList(scans: ScanResult[], targetEmail?: string) {
         if (!map.has(s.scan_id)) map.set(s.scan_id, s);
       }
 
-      const merged = Array.from(map.values())
-        .sort((a, b) => {
+      const merged = deduplicateAppScans(
+        Array.from(map.values()).sort((a, b) => {
           const ta = a.scanned_at ? new Date(a.scanned_at).getTime() : 0;
           const tb = b.scanned_at ? new Date(b.scanned_at).getTime() : 0;
           return tb - ta;
         })
-        .slice(0, 100);
+      ).slice(0, 100);
 
-      window.localStorage.setItem(key, JSON.stringify(merged));
+      // Compact payloads to ensure smooth JSON serialization and prevent browser localStorage quota exhaustion
+      const compactScans = merged.map((s) => {
+        if (!s) return s;
+        const copy: any = { ...s };
+        if (Array.isArray(copy.reviews) && copy.reviews.length > 5) {
+          copy.reviews = copy.reviews.slice(0, 5);
+        }
+        if (Array.isArray(copy.screenshots) && copy.screenshots.length > 6) {
+          copy.screenshots = copy.screenshots.slice(0, 6);
+        }
+        return copy;
+      });
+
+      window.localStorage.setItem(key, JSON.stringify(compactScans));
     }
-  } catch {}
+  } catch { }
 }
 
 export function removeStoredScansBatch(scanIds: string[], targetEmail?: string) {
@@ -341,14 +369,22 @@ export function removeStoredScansBatch(scanIds: string[], targetEmail?: string) 
     for (const sid of idSet) {
       window.sessionStorage.removeItem(`appshield_scan_${sid}`);
     }
-    const lastScanRaw = window.sessionStorage.getItem("appshield_last_scan");
-    if (lastScanRaw) {
+    const sessionKeysToCheck: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const sk = window.sessionStorage.key(i);
+      if (sk && (sk === "appshield_last_scan" || sk.startsWith("appshield_last_scan_"))) {
+        sessionKeysToCheck.push(sk);
+      }
+    }
+    for (const sk of sessionKeysToCheck) {
+      const raw = window.sessionStorage.getItem(sk);
+      if (!raw) continue;
       try {
-        const lastScan = JSON.parse(lastScanRaw);
+        const lastScan = JSON.parse(raw);
         if (lastScan?.scan_id && idSet.has(String(lastScan.scan_id).trim())) {
-          window.sessionStorage.removeItem("appshield_last_scan");
+          window.sessionStorage.removeItem(sk);
         }
-      } catch {}
+      } catch { }
     }
 
     const keysToCheck: string[] = [];
@@ -368,7 +404,7 @@ export function removeStoredScansBatch(scanIds: string[], targetEmail?: string) 
               window.localStorage.setItem(k, JSON.stringify(remaining));
             }
           }
-        } catch {}
+        } catch { }
       } else if (k.startsWith("appshield_open_tabs_") || k === "appshield_open_tab_ids") {
         try {
           const raw = window.localStorage.getItem(k);
@@ -379,10 +415,10 @@ export function removeStoredScansBatch(scanIds: string[], targetEmail?: string) 
               window.localStorage.setItem(k, JSON.stringify(remaining));
             }
           }
-        } catch {}
+        } catch { }
       }
     }
-  } catch {}
+  } catch { }
 }
 
 export function removeStoredScan(scanId: string, targetEmail?: string) {
@@ -402,7 +438,7 @@ export function clearUserSessionScans(targetEmail?: string) {
     window.sessionStorage.removeItem(`appshield_last_scan_${activeEmail}`);
     window.sessionStorage.removeItem("appshield_last_scan");
     window.dispatchEvent(new Event("appshield_scans_updated"));
-  } catch {}
+  } catch { }
 }
 
 function setAdminToken(token: string, remember: boolean) {
@@ -432,9 +468,15 @@ function withAuth(headers: HeadersInit = {}) {
 
 async function handle(res: Response) {
   if (!res.ok) {
-    if (res.status === 401 || res.status === 403) clearAdminToken();
+    if (res.status === 401) clearAdminToken();
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.detail || `Request failed: ${res.status}`);
+    const err: any = new Error(body.detail || `Request failed: ${res.status}`);
+    err.status = res.status;
+    const retryHeader = Number(res.headers.get("Retry-After") || "0");
+    if (Number.isFinite(retryHeader) && retryHeader > 0) {
+      err.retryAfter = retryHeader;
+    }
+    throw err;
   }
   return res.json();
 }
@@ -509,8 +551,10 @@ function cachedRequest<T>(
     })
     .catch((err) => {
       inflightPromises.delete(key);
-      const stale = memoryCache.get(key);
-      if (stale) return stale.data;
+      if (!forceFresh) {
+        const stale = memoryCache.get(key);
+        if (stale) return stale.data;
+      }
       throw err;
     });
 
@@ -532,39 +576,31 @@ export const api = {
   },
 
   signup: async (fullName: string, email: string, password: string, remember = true) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const result = await fetch(`${API_BASE}/api/auth/signup`, {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ full_name: fullName, email, password }),
       }).then(handle);
       if (result?.access_token) {
+        setAdminToken(result.access_token, remember);
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
           clearUserSessionScans();
-        }
-        setAdminToken(result.access_token, remember);
-        if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("appshield_user_changed"));
         }
       }
       return result;
     } catch (err: any) {
-      if (err?.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-        const payload = { sub: email, role: "user", exp: 9999999999 };
-        const b64 = btoa(JSON.stringify(payload));
-        const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
-        if (typeof window !== "undefined") {
-          window.sessionStorage.removeItem("appshield_logged_out");
-          clearUserSessionScans();
-        }
-        setAdminToken(mockToken, remember);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new Event("appshield_user_changed"));
-        }
-        return { access_token: mockToken, token_type: "bearer" };
+      if (err?.name === "AbortError") {
+        throw new Error("Sign up request timed out. Please try again.");
       }
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   },
 
@@ -572,15 +608,20 @@ export const api = {
     const form = new URLSearchParams();
     form.append("username", username);
     form.append("password", password);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const result = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: form.toString(),
       }).then(handle);
       if (result?.access_token) {
+        invalidateApiCache();
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
+          clearUserSessionScans();
         }
         setAdminToken(result.access_token, remember);
         if (typeof window !== "undefined") {
@@ -589,28 +630,44 @@ export const api = {
       }
       return result;
     } catch (err: any) {
-      if (err?.message && (err.message.includes("Failed to fetch") || err.message.includes("NetworkError"))) {
-        const userEmail = username.includes("@") ? username : `${username}@appshield.ai`;
-        const payload = {
-          sub: userEmail,
-          email: userEmail,
-          username,
-          avatar_url: null,
-          role: username === "admin" || userEmail.startsWith("admin@") ? "admin" : "user",
-          exp: 9999999999,
-        };
-        const b64 = btoa(JSON.stringify(payload));
-        const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
+      if (err?.name === "AbortError") {
+        throw new Error("Login request timed out. Please verify the backend server is reachable.");
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+
+  exchangeGoogleOAuthCode: async (code: string, remember = true) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetch(`${API_BASE}/api/auth/google/exchange`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      }).then(handle);
+      if (result?.access_token) {
+        invalidateApiCache();
         if (typeof window !== "undefined") {
           window.sessionStorage.removeItem("appshield_logged_out");
+          clearUserSessionScans();
         }
-        setAdminToken(mockToken, remember);
+        setAdminToken(result.access_token, remember);
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("appshield_user_changed"));
         }
-        return { access_token: mockToken, token_type: "bearer" };
+      }
+      return result;
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw new Error("Google sign-in verification timed out. Please try again.");
       }
       throw err;
+    } finally {
+      clearTimeout(timer);
     }
   },
 
@@ -625,7 +682,17 @@ export const api = {
   },
   isAdminAuthenticated: () => {
     const token = getAdminToken();
-    return Boolean(token);
+    if (!token) return false;
+    const payload = getAdminPayload();
+    if (!payload) {
+      clearAdminToken();
+      return false;
+    }
+    if (typeof payload.exp === "number" && payload.exp * 1000 <= Date.now()) {
+      clearAdminToken();
+      return false;
+    }
+    return true;
   },
   adminUsername: () => getAdminUsername(),
   adminEmail: () => getAdminEmail(),
@@ -669,40 +736,19 @@ export const api = {
     });
   },
   switchUser: async (email: string, fullName?: string) => {
-    try {
-      const res = await request("/api/auth/switch-user", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, full_name: fullName }),
-      });
-      invalidateApiCache();
-      if (res?.access_token) {
-        setAdminToken(res.access_token, true);
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new Event("appshield_user_changed"));
-        }
-      }
-      return res;
-    } catch (err: any) {
-      const cleanEmail = email.trim().toLowerCase();
-      const payload = {
-        sub: cleanEmail,
-        email: cleanEmail,
-        username: cleanEmail.split("@")[0],
-        full_name: fullName || cleanEmail.split("@")[0].toUpperCase(),
-        avatar_url: null,
-        role: cleanEmail.includes("admin") ? "admin" : "user",
-        exp: 9999999999,
-      };
-      const b64 = btoa(JSON.stringify(payload));
-      const mockToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${b64}.mock`;
-      invalidateApiCache();
-      setAdminToken(mockToken, true);
+    const res = await request("/api/auth/switch-user", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, full_name: fullName }),
+    });
+    invalidateApiCache();
+    if (res?.access_token) {
+      setAdminToken(res.access_token, true);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("appshield_user_changed"));
       }
-      return { status: "ok", access_token: mockToken, user: payload };
     }
+    return res;
   },
 
   forgotPasswordSendOtp: (email: string) =>
@@ -738,6 +784,40 @@ export const api = {
       window.dispatchEvent(new Event("appshield_user_changed"));
     }
     return res;
+  },
+
+  searchPlayStore: async (
+    query: string,
+    limit: number = 6,
+    signal?: AbortSignal
+  ): Promise<Array<{
+    package_name: string;
+    app_name: string;
+    app_icon?: string;
+    developer?: string;
+    score?: number;
+    play_url: string;
+  }>> => {
+    const q = query.trim();
+    if (!q || q.length < 2) return [];
+    const cacheKey = `play_search:${q.toLowerCase()}:${limit}`;
+    const cached = memoryCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
+    try {
+      const res = await request(
+        `/api/scan/search-playstore?q=${encodeURIComponent(q)}&limit=${limit}`,
+        { method: "GET", signal },
+        6500
+      );
+      const results = Array.isArray(res?.results) ? res.results : [];
+      memoryCache.set(cacheKey, { data: results, expiresAt: Date.now() + 120000 });
+      return results;
+    } catch (err: any) {
+      if (err?.name === "AbortError") throw err;
+      return [];
+    }
   },
 
   scanPlayUrl: async (url: string, modelName?: string, enabledModules?: string) => {
@@ -823,10 +903,23 @@ export const api = {
     const form = new FormData();
     if (modelName) form.append("model_name", modelName);
     if (enabledModules) form.append("enabled_modules", enabledModules);
+
+    // If fallbackData is omitted, attempt auto-resolution from client storage
+    if (!fallbackData && typeof window !== "undefined") {
+      try {
+        const cachedRaw = window.sessionStorage.getItem(`appshield_scan_${scanId}`);
+        if (cachedRaw) {
+          fallbackData = JSON.parse(cachedRaw);
+        } else {
+          fallbackData = getStoredScans().find((s) => s.scan_id === scanId);
+        }
+      } catch { }
+    }
+
     if (fallbackData) {
       try {
         form.append("fallback_payload", JSON.stringify(fallbackData));
-      } catch {}
+      } catch { }
     }
     const res = await request(`/api/scan/rescan/${encodeURIComponent(scanId)}`, {
       method: "POST",
@@ -875,25 +968,28 @@ export const api = {
     }
   },
   getScan: async (scanId: string) => {
+    const activeEmail = getCurrentScopedEmail();
+    const isAdmin = getAdminRole() === "Administrator";
     if (typeof window !== "undefined") {
       try {
         const raw = window.sessionStorage.getItem(`appshield_scan_${scanId}`)
-          || window.sessionStorage.getItem("appshield_last_scan");
+          || window.sessionStorage.getItem(`appshield_last_scan_${activeEmail}`);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.scan_id === scanId) {
+          const owner = (parsed?.user_email || parsed?.scanned_by || "").trim().toLowerCase();
+          if (parsed && parsed.scan_id === scanId && (isAdmin || (owner && owner === activeEmail))) {
             return parsed;
           }
         }
-      } catch {}
+      } catch { }
     }
     try {
-      const scan = await request(`/api/scan/${scanId}`);
+      const scan = await request(`/api/scan/${encodeURIComponent(scanId)}`);
       if (scan && scan.scan_id) {
         persistScanResult(scan);
         return scan;
       }
-    } catch {}
+    } catch { }
     const local = getStoredScans().find((s) => s.scan_id === scanId);
     if (local) return local;
     throw new Error(`Scan ${scanId} not found`);
@@ -902,7 +998,7 @@ export const api = {
     invalidateApiCache();
     removeStoredScansBatch([scanId]);
     try {
-      await request(`/api/scan/${scanId}`, { method: "DELETE" });
+      await request(`/api/scan/${encodeURIComponent(scanId)}`, { method: "DELETE" });
     } catch (err) {
       console.warn("Backend delete scan error:", err);
     }
@@ -931,6 +1027,8 @@ export const api = {
     return { status: "ok" };
   },
   clearScanHistory: async () => {
+    const activeEmail = getCurrentScopedEmail();
+    const isAdmin = getAdminRole() === "Administrator";
     invalidateApiCache();
     try {
       await request("/api/scan/history", { method: "DELETE" });
@@ -938,25 +1036,57 @@ export const api = {
       console.warn("Backend clear history error:", err);
     }
     if (typeof window !== "undefined") {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < window.localStorage.length; i++) {
-        const k = window.localStorage.key(i);
-        if (
-          k &&
-          (k.startsWith("appshield_scans_") ||
-            k.startsWith("appshield_open_tabs_") ||
-            k === "appshield_scans_history" ||
-            k === "appshield_open_tab_ids")
-        ) {
-          keysToRemove.push(k);
+      if (isAdmin) {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (
+            k &&
+            (k.startsWith("appshield_scans_") ||
+              k.startsWith("appshield_open_tabs_") ||
+              k === "appshield_scans_history" ||
+              k === "appshield_open_tab_ids")
+          ) {
+            keysToRemove.push(k);
+          }
+        }
+        for (const k of keysToRemove) {
+          window.localStorage.removeItem(k);
+        }
+        const sessionKeys: string[] = [];
+        for (let i = 0; i < window.sessionStorage.length; i++) {
+          const sk = window.sessionStorage.key(i);
+          if (sk && (sk.startsWith("appshield_scan_") || sk.startsWith("appshield_last_scan"))) {
+            sessionKeys.push(sk);
+          }
+        }
+        for (const sk of sessionKeys) {
+          window.sessionStorage.removeItem(sk);
+        }
+      } else {
+        window.localStorage.removeItem(getUserStorageKey(activeEmail));
+        window.localStorage.removeItem(`appshield_open_tabs_${activeEmail}`);
+        const sessionKeys: string[] = [];
+        for (let i = 0; i < window.sessionStorage.length; i++) {
+          const sk = window.sessionStorage.key(i);
+          if (!sk) continue;
+          if (sk === `appshield_last_scan_${activeEmail}`) {
+            sessionKeys.push(sk);
+          } else if (sk.startsWith("appshield_scan_")) {
+            try {
+              const raw = window.sessionStorage.getItem(sk);
+              const parsed = raw ? JSON.parse(raw) : null;
+              const owner = (parsed?.user_email || parsed?.scanned_by || "").trim().toLowerCase();
+              if (owner === activeEmail) sessionKeys.push(sk);
+            } catch { }
+          }
+        }
+        for (const sk of sessionKeys) {
+          window.sessionStorage.removeItem(sk);
         }
       }
-      for (const k of keysToRemove) {
-        window.localStorage.removeItem(k);
-      }
-      window.sessionStorage.removeItem("appshield_last_scan");
     }
-    clearUserSessionScans();
+    clearUserSessionScans(activeEmail);
     invalidateApiCache();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("appshield_scans_updated"));
@@ -988,9 +1118,25 @@ export const api = {
   },
 
   deleteDataset: (module: string, filename: string) =>
-    request(`/api/datasets/${module}/${filename}`, { method: "DELETE" }),
+    request(`/api/datasets/${encodeURIComponent(module)}/${encodeURIComponent(filename)}`, { method: "DELETE" }),
 
-  downloadPdfReport: (scanId: string) => `${API_BASE}/api/reports/${scanId}/pdf`,
+  downloadPdfReport: (scanId: string) => `${API_BASE}/api/reports/${encodeURIComponent(scanId)}/pdf`,
+
+  downloadPdfReportBlob: async (scanId: string): Promise<Blob> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const res = await fetch(`${API_BASE}/api/reports/${encodeURIComponent(scanId)}/pdf`, {
+        method: "GET",
+        signal: controller.signal,
+        headers: withAuth(),
+      });
+      if (!res.ok) throw new Error("Failed to generate PDF report.");
+      return await res.blob();
+    } finally {
+      clearTimeout(timer);
+    }
+  },
 
   batchScan: async (items: Array<{ input_type: string; target: string; name?: string }>, modelName?: string, analysisDepth?: string) => {
     const res = await request("/api/scan/batch", {
@@ -1006,13 +1152,20 @@ export const api = {
   },
 
   downloadBatchPdfReport: async (scanIds: string[]) => {
-    const res = await fetch(`${API_BASE}/api/reports/batch/pdf`, {
-      method: "POST",
-      headers: withAuth({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ scan_ids: scanIds }),
-    });
-    if (!res.ok) throw new Error("Failed to generate batch PDF report.");
-    return res.blob();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const res = await fetch(`${API_BASE}/api/reports/batch/pdf`, {
+        method: "POST",
+        signal: controller.signal,
+        headers: withAuth({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ scan_ids: scanIds }),
+      });
+      if (!res.ok) throw new Error("Failed to generate batch PDF report.");
+      return await res.blob();
+    } finally {
+      clearTimeout(timer);
+    }
   },
 
   copilotStatus: () => request("/api/copilot/status"),
@@ -1049,10 +1202,7 @@ export const api = {
   },
 
   logout: () => {
-    clearAdminToken();
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event("appshield_user_changed"));
-    }
+    api.logoutAdmin();
   },
 };
 

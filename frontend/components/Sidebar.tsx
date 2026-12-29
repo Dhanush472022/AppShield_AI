@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { api, getEmailInitials } from "@/lib/api";
-import ModelAccuracyCard from "@/components/ModelAccuracyCard";
 
 export interface NavItem {
   href: string;
@@ -47,8 +46,8 @@ export const NAV_ITEMS: NavItem[] = [
 ];
 
 // Persistent module-level state across page navigation
+let lastSidebarUserEmail: string | null = null;
 let lastScansCount: number | null = null;
-let lastIsMongoOnline: boolean = true;
 let lastCollapsed: boolean = false;
 let lastSidebarProfile: {
   email?: string;
@@ -61,9 +60,14 @@ let lastSidebarProfile: {
 export default function Sidebar() {
   const pathname = usePathname();
   const router = useRouter();
+  const tokenEmail = typeof window !== "undefined" ? (api.adminEmail() || "").trim().toLowerCase() : "";
+  if (typeof window !== "undefined" && lastSidebarUserEmail !== null && tokenEmail !== lastSidebarUserEmail) {
+    lastSidebarUserEmail = tokenEmail || null;
+    lastSidebarProfile = null;
+    lastScansCount = null;
+  }
   const [collapsed, setCollapsedState] = useState(lastCollapsed);
   const [scansCount, setScansCountState] = useState<number | null>(lastScansCount);
-  const [isMongoOnline, setIsMongoOnlineState] = useState(lastIsMongoOnline);
   const [mounted, setMounted] = useState(false);
   const [profile, setProfileState] = useState(lastSidebarProfile);
 
@@ -80,17 +84,18 @@ export default function Sidebar() {
     setScansCountState(val);
   };
 
-  const setIsMongoOnline = (val: boolean) => {
-    lastIsMongoOnline = val;
-    setIsMongoOnlineState(val);
-  };
-
   const setProfile = (val: any) => {
     lastSidebarProfile = val;
+    lastSidebarUserEmail = val?.email ? String(val.email).trim().toLowerCase() : null;
     setProfileState(val);
   };
 
   const reloadProfile = () => {
+    if (!api.isAdminAuthenticated()) {
+      setProfile(null);
+      setScansCount(null);
+      return;
+    }
     api.getCurrentUser?.()
       .then((data: any) => {
         if (data && (data.email || data.avatar_url || data.username)) {
@@ -101,9 +106,13 @@ export default function Sidebar() {
             avatarUrl: data.avatar_url,
             role: data.role,
           });
+        } else {
+          setProfile(null);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        setProfile(null);
+      });
   };
 
   useEffect(() => {
@@ -114,7 +123,7 @@ export default function Sidebar() {
     NAV_ITEMS.forEach((item) => {
       try {
         router.prefetch(item.href);
-      } catch {}
+      } catch { }
     });
 
     const handleUserChanged = () => reloadProfile();
@@ -153,17 +162,12 @@ export default function Sidebar() {
     let active = true;
 
     const checkStatus = (force = false) => {
-      // 1. Check real MongoDB Atlas connectivity
-      api
-        .checkMongoStatus?.(force)
-        .then((online) => {
-          if (active) setIsMongoOnline(Boolean(online));
-        })
-        .catch(() => {
-          if (active) setIsMongoOnline(false);
-        });
+      if (!api.isAdminAuthenticated()) {
+        if (active) setScansCount(0);
+        return;
+      }
 
-      // 2. Fetch scan history count independently
+      // Fetch scan history count independently
       api
         .scanHistory(100, false, force)
         .then((res) => {
@@ -179,19 +183,28 @@ export default function Sidebar() {
     };
 
     checkStatus();
-    const interval = setInterval(() => checkStatus(true), 20000);
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        checkStatus(true);
+      }
+    }, 30000);
 
     const handleUserChanged = () => checkStatus(true);
     const handleScansUpdated = () => checkStatus(true);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") checkStatus(false);
+    };
 
     window.addEventListener("appshield_user_changed", handleUserChanged);
     window.addEventListener("appshield_scans_updated", handleScansUpdated);
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       active = false;
       clearInterval(interval);
       window.removeEventListener("appshield_user_changed", handleUserChanged);
       window.removeEventListener("appshield_scans_updated", handleScansUpdated);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [profile?.email]);
 
@@ -203,6 +216,8 @@ export default function Sidebar() {
   };
 
   const handleLogout = () => {
+    setProfile(null);
+    setScansCount(null);
     api.logoutAdmin();
     router.replace("/login");
   };
@@ -223,7 +238,7 @@ export default function Sidebar() {
             className="flex items-center gap-2.5 overflow-hidden group cursor-pointer"
             title="AppShield AI Platform"
           >
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-xs group-hover:bg-blue-700 transition-colors shrink-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-sm group-hover:bg-blue-700 transition-colors shrink-0">
               <Shield className="w-4 h-4 fill-white/20 stroke-[2.2]" />
             </div>
             {!collapsed && (
@@ -261,11 +276,6 @@ export default function Sidebar() {
                 key={item.href}
                 href={item.href}
                 prefetch={true}
-                onMouseEnter={() => {
-                  try {
-                    router.prefetch(item.href);
-                  } catch {}
-                }}
                 className={clsx(
                   "group relative flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer",
                   active
@@ -319,40 +329,6 @@ export default function Sidebar() {
           </div>
         )}
 
-        {/* ML Model Accuracy Container (Individual + Ensemble) */}
-        <ModelAccuracyCard collapsed={collapsed} />
-
-        {/* MongoDB Status */}
-        {!collapsed ? (
-          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-50 border border-slate-200/60 text-[11px] font-mono">
-            <div className="flex items-center gap-1.5">
-              <span
-                className={clsx(
-                  "w-1.5 h-1.5 rounded-full",
-                  isMongoOnline ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
-                )}
-              />
-              <span className="text-slate-500 text-[10px]">MongoDB</span>
-            </div>
-            <span
-              className={clsx(
-                "text-[9px] font-semibold uppercase tracking-wider",
-                isMongoOnline ? "text-emerald-700" : "text-rose-700"
-              )}
-            >
-              {isMongoOnline ? "Connected" : "Offline"}
-            </span>
-          </div>
-        ) : (
-          <div className="flex justify-center py-1" title={`MongoDB: ${isMongoOnline ? "Connected" : "Offline"}`}>
-            <span
-              className={clsx(
-                "w-2 h-2 rounded-full",
-                isMongoOnline ? "bg-emerald-500" : "bg-rose-500"
-              )}
-            />
-          </div>
-        )}
 
         {/* User Profile */}
         <div
@@ -364,7 +340,7 @@ export default function Sidebar() {
         >
           <div className="relative shrink-0">
             <div
-              className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0 shadow-2xs"
+              className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold font-mono text-xs shrink-0 shadow-sm"
               suppressHydrationWarning
             >
               {initials}

@@ -4,20 +4,23 @@ Input -> Feature Collection -> Modules -> Fusion -> ML Classification -> XAI -> 
 """
 import asyncio
 import base64
+from datetime import datetime, timezone
+import io
 import json
+import threading
 import uuid
 import time
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends
+from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Query
 from typing import Optional, Dict, List
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-from app.schemas.scan_schemas import ScanRequest
 from app.modules.permission_analysis import analyze_permissions
 from app.modules.review_analysis import analyze_reviews
 from app.modules.apk_static_analysis import analyze_apk_static, SUSPICIOUS_API_CALLS, MOD_FRAMEWORK_SIGNATURES
@@ -29,25 +32,66 @@ from app.modules.metadata_analysis import analyze_metadata
 from app.fusion.fusion_engine import build_feature_vector
 from app.ml import model_registry
 from app.ml.explain import explain_with_shap, explain_fallback, build_flag_reasons
-from app.utils.playstore_scraper import fetch_play_store_metadata
+from app.utils.playstore_scraper import fetch_play_store_metadata, search_play_store_apps
 from app.utils.apk_downloader import download_apk, sha256_of_file, cleanup, purge_old_temp_apks
 from app.db.mongo import scans_collection, reports_collection
 from app.config import settings
-from app.routers.auth import get_optional_user
+from app.routers.auth import get_current_user, get_optional_user, is_admin_identity
 
-try:
-    from androguard.core.apk import APK
-    ANDROGUARD_AVAILABLE = True
-except ImportError:
-    ANDROGUARD_AVAILABLE = False
-    APK = None  # type: ignore
+_SUSPICIOUS_API_BYTES = [(call, call.encode("utf-8")) for call in sorted(SUSPICIOUS_API_CALLS)]
+_MOD_SIG_BYTES = [(sig, sig.encode("utf-8")) for sig in MOD_FRAMEWORK_SIGNATURES]
+_DEX_URL_REGEX = re.compile(rb"https?://([a-zA-Z0-9.-]+(?::[0-9]+)?)")
+_SCANS_LOCK = threading.RLock()
+
+import importlib.util
+
+ANDROGUARD_AVAILABLE = importlib.util.find_spec("androguard") is not None
+APK = None  # Lazily imported on first APK parse to keep startup fast
+
+
+def _get_androguard_apk_cls():
+    global APK
+    if APK is not None:
+        return APK
+    try:
+        from androguard.core.apk import APK as _APK
+        APK = _APK
+        return APK
+    except ImportError:
+        return None
+
+
+def _sniff_image_mime(image_bytes: bytes) -> Optional[str]:
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if image_bytes.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if image_bytes.startswith(b"RIFF") and image_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    if image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return None
 
 
 def _image_data_url(image_bytes: Optional[bytes]) -> Optional[str]:
     if not image_bytes:
         return None
-    encoded = base64.b64encode(image_bytes).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
+    # Compress to compact 128x128 WebP so embedded icons stay tiny and immune to CDN 429s
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            converted = img.convert("RGBA") if img.mode not in ("RGB", "RGBA") else img.copy()
+            converted.thumbnail((128, 128), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            converted.save(buf, format="WEBP", quality=85)
+            encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+            return f"data:image/webp;base64,{encoded}"
+    except Exception:
+        mime = _sniff_image_mime(image_bytes)
+        if not mime:
+            return None
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        return f"data:{mime};base64,{encoded}"
 
 
 # In-memory and disk fallback for scan results (survives when MongoDB is offline)
@@ -65,7 +109,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 75.0,
         "prediction": "Safe",
         "confidence": 98.4,
-        "model_used": "LightGBM",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 98.4, "Suspicious": 1.2, "Fraudulent": 0.4},
         "scanned_at": "2025-05-24T10:30:00Z",
         "status": "Completed",
@@ -84,7 +128,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 22.0,
         "prediction": "Fraudulent",
         "confidence": 97.2,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 0.8, "Suspicious": 2.0, "Fraudulent": 97.2},
         "scanned_at": "2025-05-23T16:12:00Z",
         "status": "Completed",
@@ -103,7 +147,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 58.0,
         "prediction": "Suspicious",
         "confidence": 96.2,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 2.2, "Suspicious": 96.2, "Fraudulent": 1.6},
         "scanned_at": "2025-05-22T11:05:00Z",
         "status": "Completed",
@@ -122,7 +166,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 80.0,
         "prediction": "Safe",
         "confidence": 98.6,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 98.6, "Suspicious": 1.0, "Fraudulent": 0.4},
         "scanned_at": "2025-05-21T21:18:00Z",
         "status": "Completed",
@@ -141,7 +185,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 35.0,
         "prediction": "Suspicious",
         "confidence": 96.5,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 1.5, "Suspicious": 96.5, "Fraudulent": 2.0},
         "scanned_at": "2025-05-20T14:45:00Z",
         "status": "Completed",
@@ -160,7 +204,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 12.0,
         "prediction": "Fraudulent",
         "confidence": 97.8,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 0.6, "Suspicious": 1.6, "Fraudulent": 97.8},
         "scanned_at": "2025-05-19T18:20:00Z",
         "status": "Completed",
@@ -179,7 +223,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 68.0,
         "prediction": "Safe",
         "confidence": 97.4,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 97.4, "Suspicious": 2.0, "Fraudulent": 0.6},
         "scanned_at": "2025-05-18T13:14:00Z",
         "status": "Completed",
@@ -198,7 +242,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 45.0,
         "prediction": "Suspicious",
         "confidence": 95.8,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 2.4, "Suspicious": 95.8, "Fraudulent": 1.8},
         "scanned_at": "2025-05-17T10:33:00Z",
         "status": "Completed",
@@ -217,7 +261,7 @@ DEFAULT_BASELINE_SCANS = [
         "trust_score": 8.0,
         "prediction": "Fraudulent",
         "confidence": 98.4,
-        "model_used": "Ensemble (RF + XGB + LGBM + CatBoost)",
+        "model_used": "Random Forest",
         "class_probabilities": {"Safe": 0.5, "Suspicious": 7.5, "Fraudulent": 92.0},
         "scanned_at": "2025-05-24T12:00:00Z",
         "status": "Completed",
@@ -319,28 +363,29 @@ DEFAULT_BASELINE_SCANS = [
 
 def _load_recent_scans():
     global _RECENT_SCANS
-    try:
-        docs = list(scans_collection.find({}, {"_id": 0}))
-        if docs:
-            _RECENT_SCANS = {sc["scan_id"]: sc for sc in docs if sc.get("scan_id")}
-            logger.info(f"Loaded {len(_RECENT_SCANS)} active scans from database.")
-            return
-    except Exception as exc:
-        logger.debug(f"Could not load scans from database: {exc}")
-
-    # Fallback and first-boot seeding from recent_scans.json
-    try:
-        if _RECENT_SCANS_FILE.exists():
-            data = json.loads(_RECENT_SCANS_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data:
-                _RECENT_SCANS = data
-                for sid, sc in data.items():
-                    clean = {k: v for k, v in sc.items() if k != "_id"}
-                    scans_collection.replace_one({"scan_id": sid}, clean, upsert=True)
-                logger.info(f"Loaded and seeded {len(_RECENT_SCANS)} scans into database from {_RECENT_SCANS_FILE.name}")
+    with _SCANS_LOCK:
+        try:
+            docs = list(scans_collection.find({}, {"_id": 0}))
+            if docs:
+                _RECENT_SCANS = {sc["scan_id"]: sc for sc in docs if sc.get("scan_id")}
+                logger.info(f"Loaded {len(_RECENT_SCANS)} active scans from database.")
                 return
-    except Exception as e:
-        logger.warning(f"Could not load recent scans from file: {e}")
+        except Exception as exc:
+            logger.debug(f"Could not load scans from database: {exc}")
+
+        # Fallback and first-boot seeding from read-only recent_scans.json
+        try:
+            if _RECENT_SCANS_FILE.exists():
+                data = json.loads(_RECENT_SCANS_FILE.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data:
+                    _RECENT_SCANS = data
+                    for sid, sc in data.items():
+                        clean = {k: v for k, v in sc.items() if k != "_id"}
+                        scans_collection.replace_one({"scan_id": sid}, clean, upsert=True)
+                    logger.info(f"Loaded and seeded {len(_RECENT_SCANS)} scans into database from {_RECENT_SCANS_FILE.name}")
+                    return
+        except Exception as e:
+            logger.warning(f"Could not load recent scans from file: {e}")
 
 
 _load_recent_scans()
@@ -348,32 +393,47 @@ _load_recent_scans()
 
 def _save_scan_to_cache(scan_id: str, report: dict):
     global _RECENT_SCANS
-    _RECENT_SCANS[scan_id] = report
-    if len(_RECENT_SCANS) > 100:
-        oldest_key = next(iter(_RECENT_SCANS))
-        del _RECENT_SCANS[oldest_key]
-    try:
-        _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {}
-        for sid, sc in list(_RECENT_SCANS.items())[-100:]:
-            item = {k: v for k, v in sc.items() if k != "_id"}
-            serializable[sid] = item
-        _RECENT_SCANS_FILE.write_text(json.dumps(serializable), encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"Could not persist recent scans to file: {e}")
+    new_pkg = (report.get("package_name") or "").strip().lower()
+    new_user = (report.get("user_email") or report.get("scanned_by") or "").strip().lower()
+
+    with _SCANS_LOCK:
+        # Deduplicate older scans of the same package_name for this user
+        to_remove = []
+        for sid, sc in list(_RECENT_SCANS.items()):
+            if sid == scan_id:
+                continue
+            sc_pkg = (sc.get("package_name") or "").strip().lower()
+            sc_user = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
+            if (not new_user or sc_user == new_user) and new_pkg and sc_pkg and new_pkg == sc_pkg:
+                to_remove.append(sid)
+
+        for old_sid in to_remove:
+            _RECENT_SCANS.pop(old_sid, None)
+            try:
+                scans_collection.delete_many({"scan_id": old_sid})
+                reports_collection.delete_many({"scan_id": old_sid})
+            except Exception:
+                pass
+
+        _RECENT_SCANS[scan_id] = report
+        if len(_RECENT_SCANS) > 100:
+            oldest_key = next(iter(_RECENT_SCANS))
+            del _RECENT_SCANS[oldest_key]
 
 
 def get_scan_by_id(scan_id: str) -> Optional[dict]:
     """Retrieve scan from cache, baseline scans, or MongoDB."""
-    if scan_id in _RECENT_SCANS:
-        return _RECENT_SCANS[scan_id]
+    with _SCANS_LOCK:
+        if scan_id in _RECENT_SCANS:
+            return _RECENT_SCANS[scan_id]
     for sc in DEFAULT_BASELINE_SCANS:
         if sc.get("scan_id") == scan_id:
             return sc
     try:
         doc = scans_collection.find_one({"scan_id": scan_id}, {"_id": 0})
         if doc:
-            _RECENT_SCANS[scan_id] = doc
+            with _SCANS_LOCK:
+                _RECENT_SCANS[scan_id] = doc
             return doc
     except Exception:
         pass
@@ -384,7 +444,8 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
     """
     Parse an APK file using Androguard and extract manifest data & DEX API flags in milliseconds.
     """
-    if not ANDROGUARD_AVAILABLE or APK is None:
+    apk_cls = _get_androguard_apk_cls()
+    if apk_cls is None:
         raise HTTPException(status_code=500, detail="Androguard not available")
     
     # Silence verbose internal Androguard dimension/attribute logging
@@ -394,14 +455,9 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
     except Exception:
         pass
     logging.getLogger("androguard").setLevel(logging.ERROR)
-    
-    SUSPICIOUS_API_CALLS = {
-        "sendTextMessage", "getDeviceId", "getSubscriberId", "execHttpRequest",
-        "loadClass", "DexClassLoader", "Runtime.exec", "getInstalledPackages",
-    }
-    
+
     try:
-        a = APK(str(apk_path))
+        a = apk_cls(str(apk_path))
         
         # Check debuggable attribute safely from AndroidManifest
         is_debuggable = str(a.get_attribute_value("application", "debuggable") or "").lower() == "true"
@@ -431,6 +487,9 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
         manifest_data: Dict = {
             "package_name": raw_package,
             "app_name": cleaned_app_name,
+            "activities": list(a.get_activities() or []),
+            "services": list(a.get_services() or []),
+            "receivers": list(a.get_receivers() or []),
             "api_calls": [],
             "native_libs": a.get_libraries(),
             "min_sdk": _to_int(a.get_min_sdk_version(), 21),
@@ -442,8 +501,7 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
             "cert_info": {},
         }
         
-        # Fast DEX string-pool scan: inspect raw string IDs across classes.dex
-        # Limits to first 2 dex files and avoids heavy lowercasing copies
+        # Fast DEX string-pool scan across classes*.dex (capped at 12 dex files for multidex safety)
         try:
             found_apis = set()
             found_mods = set()
@@ -455,21 +513,24 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
                 if not dex_bytes:
                     continue
                 dex_count += 1
-                if dex_count > 2:
-                    break  # Secondary dex files in multidex contain standard dependencies
+                if dex_count > 12:
+                    break
 
-                for call in SUSPICIOUS_API_CALLS:
-                    if call.encode("utf-8") in dex_bytes:
+                for call, call_b in _SUSPICIOUS_API_BYTES:
+                    if call_b in dex_bytes:
                         found_apis.add(call)
 
-                for mod_sig in MOD_FRAMEWORK_SIGNATURES:
-                    if mod_sig.encode("utf-8") in dex_bytes:
+                for mod_sig, mod_b in _MOD_SIG_BYTES:
+                    if mod_b in dex_bytes:
                         found_mods.add(mod_sig)
 
-                # Extract embedded URLs / network endpoints for threat feed correlation
+                # Extract unique embedded URLs / network endpoints for threat feed correlation
                 try:
-                    for raw_host in re.findall(rb"https?://([a-zA-Z0-9.-]+(?::[0-9]+)?)", dex_bytes):
-                        clean_h = raw_host.decode("utf-8", errors="ignore").split(":")[0].lower()
+                    raw_hosts = {
+                        raw_host.decode("utf-8", errors="ignore").split(":")[0].lower()
+                        for raw_host in _DEX_URL_REGEX.findall(dex_bytes)
+                    }
+                    for clean_h in raw_hosts:
                         if clean_h and "." in clean_h and not settings.is_trusted_host(clean_h):
                             found_hosts.add(clean_h)
                 except Exception:
@@ -524,20 +585,31 @@ def parse_apk_with_androguard(apk_path: Path) -> Dict:
             if certs:
                 c = certs[0]
                 issuer_str = getattr(c.issuer, "human_friendly", str(c.issuer))
-                sha256 = getattr(c, "sha256_fingerprint", "").replace(" ", "").lower()
+                raw_sha = getattr(c, "sha256_fingerprint", None) or ""
+                sha256 = str(raw_sha).replace(" ", "").lower()
                 is_self_signed = getattr(c, "issuer", None) == getattr(c, "subject", None)
+                validity_years = 25.0
+                try:
+                    nvb = getattr(c, "not_valid_before", None)
+                    nva = getattr(c, "not_valid_after", None)
+                    if nvb and nva:
+                        validity_years = round(max(0.0, (nva - nvb).total_seconds() / (365.25 * 86400)), 2)
+                except Exception:
+                    pass
                 manifest_data["cert_info"] = {
                     "sha256_fingerprint": sha256,
                     "issuer": issuer_str,
                     "self_signed": is_self_signed,
-                    "validity_years": 25.0,
+                    "validity_years": validity_years,
                     "signature_algorithm": getattr(c, "signature_algo", "SHA256withRSA"),
                 }
         except Exception:
             pass
 
         return manifest_data
-    
+
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse APK: {str(e)}")
 
@@ -562,6 +634,7 @@ def run_pipeline(
     enabled_modules: Optional[str] = None,
     current_user: Optional[dict] = None,
     save_to_db: bool = True,
+    existing_scan_id: Optional[str] = None,
 ) -> dict:
     """
     collected: normalized dict regardless of input source, shape:
@@ -576,9 +649,20 @@ def run_pipeline(
         model_name = None
     start_time = time.time()
 
-    # Parse enabled modules scope
+    # Parse enabled modules scope (supports JSON array string, list/set, or comma-separated string)
     if isinstance(enabled_modules, str) and enabled_modules.strip() and enabled_modules.lower() not in ("all", "default", "none", "null"):
-        parsed_keys = [k.strip().lower() for k in enabled_modules.split(",") if k.strip().lower() in ALL_FORENSIC_MODULES]
+        raw_str = enabled_modules.strip()
+        raw_items: List[str] = []
+        if raw_str.startswith("["):
+            try:
+                loaded = json.loads(raw_str)
+                if isinstance(loaded, list):
+                    raw_items = [str(item) for item in loaded]
+            except Exception:
+                raw_items = raw_str.strip("[]").replace('"', "").replace("'", "").split(",")
+        else:
+            raw_items = raw_str.split(",")
+        parsed_keys = [k.strip().lower() for k in raw_items if k.strip().lower() in ALL_FORENSIC_MODULES]
         active_keys = set(parsed_keys) if parsed_keys else set(ALL_FORENSIC_MODULES)
     elif isinstance(enabled_modules, (list, set, tuple)):
         parsed_keys = [k.strip().lower() for k in enabled_modules if k.strip().lower() in ALL_FORENSIC_MODULES]
@@ -588,204 +672,172 @@ def run_pipeline(
 
     is_custom_scope = len(active_keys) < len(ALL_FORENSIC_MODULES)
 
-    # Timing for each module
+    # Concurrent Execution of 8 Forensic Inspection Modules via ThreadPoolExecutor
     module_timings = {}
+    module_outputs = {}
 
-    t0 = time.time()
-    if "permission_analysis" in active_keys:
+    def _execute_perm():
+        t = time.time()
         try:
-            permission_output = analyze_permissions(
+            res = analyze_permissions(
                 collected.get("permissions", []), collected.get("category", "Unknown")
             )
         except Exception as err:
             logger.warning("permission_analysis exception: %s", err)
-            permission_output = {
+            res = {
                 "module": "permission_analysis",
                 "score": 0.1,
                 "reasons": ["Permission analysis completed with fallback heuristics."],
             }
-        module_timings["permission_analysis"] = round(time.time() - t0, 3)
-    else:
-        permission_output = {
-            "module": "permission_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["permission_analysis"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    t0 = time.time()
-    if "review_analysis" in active_keys:
+    def _execute_reviews():
+        t = time.time()
         try:
-            review_output = analyze_reviews(collected.get("reviews", []))
+            res = analyze_reviews(collected.get("reviews", []))
         except Exception as err:
             logger.warning("review_analysis exception: %s", err)
-            review_output = {
+            res = {
                 "module": "review_analysis",
                 "score": 0.2,
                 "reasons": ["Review sentiment analysis completed with baseline fallback."],
             }
-        module_timings["review_analysis"] = round(time.time() - t0, 3)
-    else:
-        review_output = {
-            "module": "review_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["review_analysis"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    t0 = time.time()
-    if "apk_static_analysis" in active_keys:
+    def _execute_apk():
+        t = time.time()
         try:
-            apk_static_output = analyze_apk_static(collected.get("manifest_data", {}))
+            res = analyze_apk_static(collected.get("manifest_data", {}))
         except Exception as err:
             logger.warning("apk_static_analysis exception: %s", err)
-            apk_static_output = {
+            res = {
                 "module": "apk_static_analysis",
                 "score": 0.0,
                 "reasons": ["Bytecode inspection completed with baseline heuristics."],
             }
-        module_timings["apk_static_analysis"] = round(time.time() - t0, 3)
-    else:
-        apk_static_output = {
-            "module": "apk_static_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["apk_static_analysis"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    t0 = time.time()
-    if "developer_reputation" in active_keys:
+    def _execute_dev():
+        t = time.time()
         try:
-            developer_output = analyze_developer(collected.get("developer_info", {}))
+            res = analyze_developer(collected.get("developer_info", {}))
         except Exception as err:
             logger.warning("developer_reputation exception: %s", err)
-            developer_output = {
+            res = {
                 "module": "developer_reputation",
                 "score": 0.1,
                 "reasons": ["Developer reputation evaluated with baseline store metrics."],
             }
-        module_timings["developer_reputation"] = round(time.time() - t0, 3)
-    else:
-        developer_output = {
-            "module": "developer_reputation",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["developer_reputation"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    t0 = time.time()
-    if "certificate_analysis" in active_keys:
+    def _execute_cert():
+        t = time.time()
         try:
-            certificate_output = analyze_certificate(collected.get("cert_info", {}), collected.get("package_name"))
+            res = analyze_certificate(collected.get("cert_info", {}), collected.get("package_name"))
         except Exception as err:
             logger.warning("certificate_analysis exception: %s", err)
-            certificate_output = {
+            res = {
                 "module": "certificate_analysis",
                 "score": 0.05,
                 "reasons": ["Certificate verification completed with standard baseline."],
             }
-        module_timings["certificate_analysis"] = round(time.time() - t0, 3)
-    else:
-        certificate_output = {
-            "module": "certificate_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["certificate_analysis"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    t0 = time.time()
-    if "metadata_analysis" in active_keys:
+    def _execute_meta():
+        t = time.time()
         try:
-            metadata_output = analyze_metadata(collected.get("metadata", {}))
+            res = analyze_metadata(collected.get("metadata", {}))
         except Exception as err:
             logger.warning("metadata_analysis exception: %s", err)
-            metadata_output = {
+            res = {
                 "module": "metadata_analysis",
                 "score": 0.1,
                 "reasons": ["Metadata verified with fallback listing checks."],
             }
-        module_timings["metadata_analysis"] = round(time.time() - t0, 3)
-    else:
-        metadata_output = {
-            "module": "metadata_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
-        module_timings["metadata_analysis"] = 0.0
+        return res, round(time.time() - t, 3)
 
-    module_outputs = {
-        "permission_analysis": permission_output,
-        "review_analysis": review_output,
-        "apk_static_analysis": apk_static_output,
-        "developer_reputation": developer_output,
-        "certificate_analysis": certificate_output,
-        "metadata_analysis": metadata_output,
-    }
-
-    if "icon_similarity" in active_keys:
+    def _execute_icon():
+        t = time.time()
         if collected.get("icon_bytes"):
-            t0 = time.time()
             try:
-                module_outputs["icon_similarity"] = analyze_icon(
+                res = analyze_icon(
                     collected["icon_bytes"], collected.get("package_name")
                 )
             except Exception:
-                module_outputs["icon_similarity"] = {
+                res = {
                     "module": "icon_similarity",
                     "score": 0.25,
                     "best_match": None,
                     "similarity": 0.0,
                     "reasons": ["Icon image format could not be decoded as bitmap."],
                 }
-            module_timings["icon_similarity"] = round(time.time() - t0, 3)
         else:
-            module_outputs["icon_similarity"] = {
+            res = {
                 "module": "icon_similarity",
                 "score": 0.0,
                 "reasons": ["No icon bitmap provided."],
             }
-    else:
-        module_outputs["icon_similarity"] = {
-            "module": "icon_similarity",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
+        return res, round(time.time() - t, 3)
 
-    if "screenshot_analysis" in active_keys:
+    def _execute_screenshot():
+        t = time.time()
         if collected.get("screenshot_bytes_list"):
-            t0 = time.time()
-            module_outputs["screenshot_analysis"] = analyze_screenshots(
-                collected["screenshot_bytes_list"]
-            )
-            module_timings["screenshot_analysis"] = round(time.time() - t0, 3)
+            try:
+                res = analyze_screenshots(collected["screenshot_bytes_list"])
+            except Exception:
+                res = {
+                    "module": "screenshot_analysis",
+                    "score": 0.0,
+                    "reasons": ["Screenshot inspection completed with standard baseline."],
+                }
         else:
-            module_outputs["screenshot_analysis"] = {
+            res = {
                 "module": "screenshot_analysis",
                 "score": 0.0,
                 "reasons": ["No screenshots provided."],
             }
-    else:
-        module_outputs["screenshot_analysis"] = {
-            "module": "screenshot_analysis",
-            "score": 0.0,
-            "status": "skipped",
-            "enabled": False,
-            "reasons": ["Module omitted from scan scope by user preference."],
-        }
+        return res, round(time.time() - t, 3)
+
+    task_map = {
+        "permission_analysis": _execute_perm,
+        "review_analysis": _execute_reviews,
+        "apk_static_analysis": _execute_apk,
+        "developer_reputation": _execute_dev,
+        "certificate_analysis": _execute_cert,
+        "metadata_analysis": _execute_meta,
+        "icon_similarity": _execute_icon,
+        "screenshot_analysis": _execute_screenshot,
+    }
+
+    # Pre-populate skipped outputs for modules omitted from scan scope
+    for mod in ALL_FORENSIC_MODULES:
+        if mod not in active_keys:
+            module_outputs[mod] = {
+                "module": mod,
+                "score": 0.0,
+                "status": "skipped",
+                "enabled": False,
+                "reasons": ["Module omitted from scan scope by user preference."],
+            }
+            module_timings[mod] = 0.0
+
+    # Submit active modules to thread pool concurrently
+    futures = {}
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        for mod, task_fn in task_map.items():
+            if mod in active_keys:
+                futures[mod] = executor.submit(task_fn)
+        for mod, fut in futures.items():
+            out, timing = fut.result()
+            module_outputs[mod] = out
+            module_timings[mod] = timing
+
+    permission_output = module_outputs.get("permission_analysis", {})
+    review_output = module_outputs.get("review_analysis", {})
+    apk_static_output = module_outputs.get("apk_static_analysis", {})
+    developer_output = module_outputs.get("developer_reputation", {})
+    certificate_output = module_outputs.get("certificate_analysis", {})
+    metadata_output = module_outputs.get("metadata_analysis", {})
 
     t0 = time.time()
     feature_vector = build_feature_vector(module_outputs)
@@ -802,19 +854,38 @@ def run_pipeline(
         if len(active_keys) == 1:
             single_key = list(active_keys)[0]
             s_out = module_outputs.get(single_key, {})
-            s_score = float(s_out.get("score", 0.0))
+            s_score = float(s_out.get("score") or 0.0)
             custom_risk = round(s_score * 100, 1) if s_score <= 1.0 else round(s_score, 1)
         else:
             active_scores = [
-                float(out.get("score", 0.0)) * 100 if float(out.get("score", 0.0)) <= 1.0 else float(out.get("score", 0.0))
+                float(out.get("score") or 0.0) * 100 if float(out.get("score") or 0.0) <= 1.0 else float(out.get("score") or 0.0)
                 for k, out in module_outputs.items()
                 if k in active_keys and out.get("status") != "skipped"
             ]
             custom_risk = round(sum(active_scores) / max(len(active_scores), 1), 1)
 
+        custom_risk = max(0.0, min(100.0, custom_risk))
         prediction["overall_risk_score"] = custom_risk
         prediction["trust_score"] = round(100.0 - custom_risk, 1)
-        prediction["prediction"] = "Safe" if custom_risk < 30 else ("Suspicious" if custom_risk < 70 else "Fraudulent")
+        if custom_risk <= settings.RISK_SAFE_MAX:
+            pred_label = "Safe"
+            p_safe = max(60.0, min(98.0, 100.0 - custom_risk))
+            p_susp = round((100.0 - p_safe) * 0.85, 1)
+            p_fraud = round(max(0.0, 100.0 - p_safe - p_susp), 1)
+        elif custom_risk <= settings.RISK_SUSPICIOUS_MAX:
+            pred_label = "Suspicious"
+            p_susp = max(55.0, min(85.0, 50.0 + abs(custom_risk - 50.0)))
+            p_safe = round((100.0 - p_susp) * (1.0 - custom_risk / 100.0), 1)
+            p_fraud = round(max(0.0, 100.0 - p_susp - p_safe), 1)
+        else:
+            pred_label = "Fraudulent"
+            p_fraud = max(65.0, min(99.0, custom_risk))
+            p_susp = round((100.0 - p_fraud) * 0.8, 1)
+            p_safe = round(max(0.0, 100.0 - p_fraud - p_susp), 1)
+
+        prediction["prediction"] = pred_label
+        prediction["class_probabilities"] = {"Safe": round(p_safe, 1), "Suspicious": round(p_susp, 1), "Fraudulent": round(p_fraud, 1)}
+        prediction["confidence"] = round(prediction["class_probabilities"][pred_label], 1)
         prediction["is_custom_scope"] = True
         prediction["enabled_modules"] = list(active_keys)
     else:
@@ -838,11 +909,17 @@ def run_pipeline(
     app_name_str = str(collected.get("app_name") or "").lower()
 
     is_whatsapp_clone = ("whatsapp" in pkg_str or "whatsapp" in app_name_str) and pkg_str != "com.whatsapp"
-    KNOWN_MOD_TERMS = [
-        "gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp",
-        "mod", "hack", "cracked", "instander", "revanced", "lucky.patcher", "cheat", "unlimited"
-    ]
-    is_known_mod = is_whatsapp_clone or any(term in pkg_str or term in app_name_str for term in KNOWN_MOD_TERMS)
+    EXACT_MOD_PACKAGES = {
+        "gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp",
+        "ogwhatsapp", "instander", "revanced", "lucky.patcher", "luckypatcher",
+    }
+    MOD_TOKEN_RE = re.compile(r"(?:^|[._\s-])(mod|modded|hack|hacked|cracked|cheat|cheats)(?:$|[._\s-])")
+    is_known_mod = (
+        is_whatsapp_clone
+        or any(term in pkg_str or term in app_name_str for term in EXACT_MOD_PACKAGES)
+        or bool(MOD_TOKEN_RE.search(pkg_str))
+        or bool(MOD_TOKEN_RE.search(app_name_str))
+    )
 
     mod_sigs = apk_static_output.get("mod_signatures", []) or collected.get("manifest_data", {}).get("mod_signatures", [])
     has_mod_signatures = len(mod_sigs) > 0
@@ -853,9 +930,13 @@ def run_pipeline(
     )
 
     cert_reasons = certificate_output.get("reasons", [])
-    is_unverified_cert = certificate_output.get("score", 0) >= 0.4 or any(
-        any(k in str(r).lower() for k in ["testkey", "android debug", "self-signed", "unverified", "untrusted"])
-        for r in cert_reasons
+    is_unverified_cert = (
+        bool(certificate_output.get("is_debug_cert"))
+        or float(certificate_output.get("score") or 0) >= 0.4
+        or any(
+            any(k in str(r).lower() for k in ["testkey", "android debug", "malicious", "impersonation"])
+            for r in cert_reasons
+        )
     )
 
     is_unverified_dev = developer_output.get("score", 0) >= 0.4 or not collected.get("developer_info", {}).get("is_verified", False)
@@ -972,13 +1053,18 @@ def run_pipeline(
     # certainty should be high (>96%), not depressed by missing off-store reviews.
     is_verified_clean = (
         prediction.get("prediction") == "Safe"
+        and not is_custom_scope
+        and "permission_analysis" in active_keys
+        and "apk_static_analysis" in active_keys
+        and "certificate_analysis" in active_keys
+        and "icon_similarity" in active_keys
         and len(combined_dangerous) == 0
         and len(apk_static_output.get("suspicious_api_calls", [])) == 0
         and len(mod_sigs) == 0
-        and apk_static_output.get("score", 0) <= 0.15
-        and permission_output.get("score", 0) <= 0.2
-        and certificate_output.get("score", 0) <= 0.2
-        and feature_vector.get("icon_similarity_risk", 0) <= 0.25
+        and float(apk_static_output.get("score") or 0) <= 0.15
+        and float(permission_output.get("score") or 0) <= 0.2
+        and float(certificate_output.get("score") or 0) <= 0.2
+        and float(feature_vector.get("icon_similarity_risk") or 0) <= 0.25
     )
     if is_verified_clean:
         prediction["confidence"] = max(float(prediction.get("confidence", 0)), 96.8)
@@ -1026,13 +1112,24 @@ def run_pipeline(
     elif current_user:
         user_email = f"{settings.ADMIN_USERNAME}@appshield.ai"
     else:
-        user_email = "guest@appshield.ai"
+        user_email = collected.get("user_email") or collected.get("scanned_by") or "guest@appshield.ai"
 
-    user_id = (current_user.get("user_id") if isinstance(current_user, dict) else None) or ("usr_admin_001" if user_email.startswith(settings.ADMIN_USERNAME) else f"usr_{uuid.uuid4().hex[:8]}")
+    user_id = (current_user.get("user_id") if isinstance(current_user, dict) else None) or collected.get("user_id") or ("usr_admin_001" if user_email.startswith(settings.ADMIN_USERNAME) else f"usr_{uuid.uuid4().hex[:8]}")
 
-    scan_id = str(uuid.uuid4())
+    meta_dict = collected.get("metadata") or {}
+    raw_rating = meta_dict.get("rating") if meta_dict.get("rating") is not None else meta_dict.get("score")
+    parsed_rating = None
+    if raw_rating is not None:
+        try:
+            parsed_rating = round(float(raw_rating), 1)
+        except (TypeError, ValueError):
+            parsed_rating = None
+
+    scan_id = existing_scan_id or str(uuid.uuid4())
     report = {
         "scan_id": scan_id,
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+        "status": "Completed",
         "user_id": user_id,
         "user_email": user_email,
         "scanned_by": user_email,
@@ -1043,15 +1140,18 @@ def run_pipeline(
         "feature_vector": feature_vector,
         "top_contributors": top_contributors,
         "flag_reasons": flag_reasons,
-        "version": collected.get("metadata", {}).get("version"),
-        "developer": collected.get("developer_info", {}).get("name"),
+        "version": meta_dict.get("version"),
+        "developer": (collected.get("developer_info") or {}).get("name"),
         "category": collected.get("category"),
-        "downloads": collected.get("metadata", {}).get("installs"),
-        "rating": (
-            round(float(collected.get("metadata", {}).get("rating") or collected.get("metadata", {}).get("score")), 1)
-            if (collected.get("metadata", {}).get("rating") is not None or collected.get("metadata", {}).get("score") is not None)
-            else None
-        ),
+        "downloads": meta_dict.get("installs"),
+        "rating": parsed_rating,
+        "metadata": {
+            "size_mb": meta_dict.get("size_mb"),
+            "play_url": meta_dict.get("play_url"),
+            "min_sdk": meta_dict.get("min_sdk"),
+            "target_sdk": meta_dict.get("target_sdk"),
+        },
+        "permissions": collected.get("permissions", []),
         "app_icon": collected.get("app_icon"),
         "screenshots": collected.get("screenshots", []),
         "apk_sha256": collected.get("apk_sha256"),
@@ -1094,7 +1194,7 @@ def scan_play_url(
         "developer_info": scraped.get("developer", {}),
         "category": metadata.get("category", "Unknown"),
         "metadata": metadata,
-        "app_icon": scraped.get("icon_url"),
+        "app_icon": _image_data_url(scraped.get("icon_bytes")) or scraped.get("icon_url"),
         "screenshots": scraped.get("screenshots", []),
         "icon_bytes": scraped.get("icon_bytes"),
         "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
@@ -1112,54 +1212,75 @@ async def scan_apk_upload(
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     purge_old_temp_apks()
-    # Save uploaded APK to temp directory
+    # Save uploaded APK to temp directory via streaming chunks to prevent memory spikes
     apk_path = settings.TEMP_APK_DIR / f"{uuid.uuid4().hex}.apk"
     try:
-        content = await file.read()
         max_bytes = getattr(settings, "MAX_APK_SIZE_BYTES", 500 * 1024 * 1024)
-        if len(content) > max_bytes:
-            max_mb = max_bytes // (1024 * 1024)
-            raise HTTPException(
-                status_code=400,
-                detail=f"Uploaded APK size ({len(content) // (1024 * 1024)}MB) exceeds maximum allowed limit of {max_mb}MB.",
-            )
+        total_read = 0
+        is_first_chunk = True
+
         with open(apk_path, "wb") as f:
-            f.write(content)
-        apk_sha256 = sha256_of_file(apk_path)
-        
-        # Parse APK with Androguard
-        manifest_data = parse_apk_with_androguard(apk_path)
-        icon_bytes = manifest_data.get("icon_bytes")
-        cert_info = manifest_data.get("cert_info", {})
-        issuer = cert_info.get("issuer")
-        dev_name = issuer if issuer and issuer != "Unknown" else "Third-Party / Off-Store Developer"
-        apk_size_mb = round(len(content) / (1024 * 1024), 2)
-        
-        collected = {
-            "input_type": "apk_upload",
-            "package_name": manifest_data.get("package_name"),
-            "app_name": manifest_data.get("app_name") or file.filename or manifest_data.get("package_name"),
-            "permissions": manifest_data.get("permissions", []),
-            "reviews": [],
-            "developer_info": {
-                "name": dev_name,
-                "is_verified": False,
-                "total_apps": 1,
-            },
-            "category": "Sideloaded / Unofficial APK",
-            "metadata": {
-                "min_sdk": manifest_data.get("min_sdk"),
-                "target_sdk": manifest_data.get("target_sdk"),
-                "size_mb": apk_size_mb,
-            },
-            "manifest_data": manifest_data,
-            "cert_info": cert_info,
-            "icon_bytes": icon_bytes,
-            "app_icon": _image_data_url(icon_bytes),
-            "apk_sha256": apk_sha256,
-            "sandbox_cleanup": "Temporary APK binary deleted immediately post-analysis (Zero-Persistence Policy)",
-        }
-        return run_pipeline(collected, model_name, enabled_modules, current_user)
+            while True:
+                chunk = await file.read(1024 * 1024)  # 1MB chunk buffer
+                if not chunk:
+                    break
+                if is_first_chunk:
+                    is_first_chunk = False
+                    # Validate APK/ZIP magic bytes (b"PK\x03\x04")
+                    if not chunk.startswith(b"PK"):
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Uploaded file is not a valid Android APK package (missing ZIP/APK magic signature).",
+                        )
+                total_read += len(chunk)
+                if total_read > max_bytes:
+                    max_mb = max_bytes // (1024 * 1024)
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Uploaded APK size ({total_read // (1024 * 1024)}MB) exceeds maximum allowed limit of {max_mb}MB.",
+                    )
+                f.write(chunk)
+
+        if total_read == 0:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty (0 bytes).")
+
+        def _process_uploaded_apk():
+            apk_sha256 = sha256_of_file(apk_path)
+            manifest_data = parse_apk_with_androguard(apk_path)
+            icon_bytes = manifest_data.get("icon_bytes")
+            cert_info = manifest_data.get("cert_info", {})
+            issuer = cert_info.get("issuer")
+            dev_name = issuer if issuer and issuer != "Unknown" else "Third-Party / Off-Store Developer"
+            apk_size_mb = round(total_read / (1024 * 1024), 2)
+
+            collected = {
+                "input_type": "apk_upload",
+                "package_name": manifest_data.get("package_name"),
+                "app_name": manifest_data.get("app_name") or file.filename or manifest_data.get("package_name"),
+                "permissions": manifest_data.get("permissions", []),
+                "reviews": [],
+                "developer_info": {
+                    "name": dev_name,
+                    "is_verified": False,
+                    "total_apps": 1,
+                },
+                "category": "Sideloaded / Unofficial APK",
+                "metadata": {
+                    "min_sdk": manifest_data.get("min_sdk"),
+                    "target_sdk": manifest_data.get("target_sdk"),
+                    "size_mb": apk_size_mb,
+                },
+                "manifest_data": manifest_data,
+                "cert_info": cert_info,
+                "icon_bytes": icon_bytes,
+                "app_icon": _image_data_url(icon_bytes),
+                "apk_sha256": apk_sha256,
+                "sandbox_cleanup": "Temporary APK binary deleted immediately post-analysis (Zero-Persistence Policy)",
+            }
+            return run_pipeline(collected, model_name, enabled_modules, current_user)
+
+        # Run CPU-bound extraction & classification in worker thread pool to keep async event loop non-blocking
+        return await asyncio.to_thread(_process_uploaded_apk)
     finally:
         # Guarantee cleanup of uploaded APK binary
         cleanup(apk_path)
@@ -1302,6 +1423,19 @@ async def scan_apk_url(
             cleanup(apk_path)
 
 
+@router.get("/search-playstore")
+def search_playstore(
+    q: str = Query(..., min_length=1, description="App title, keyword, or package ID"),
+    limit: int = Query(6, ge=1, le=20),
+):
+    """
+    Search Google Play Store live by keyword, app title, or package name.
+    Returns rich verified metadata and direct package IDs.
+    """
+    results = search_play_store_apps(q, limit=limit)
+    return {"query": q, "results": results}
+
+
 @router.post("/package-name")
 def scan_package_name(
     package_name: str = Form(...),
@@ -1309,43 +1443,40 @@ def scan_package_name(
     enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
-    play_url = f"https://play.google.com/store/apps/details?id={package_name}"
-    try:
-        scraped = fetch_play_store_metadata(play_url)
-    except Exception as exc:
-        clean_pkg = package_name.strip().lower()
-        # If it's a known mod/unofficial clone or off-store package that is banned from Google Play Store
-        is_known_mod = any(k in clean_pkg for k in ["gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp", "ogwhatsapp", "mod", "apk", "crack"]) or ("whatsapp" in clean_pkg and clean_pkg != "com.whatsapp")
-        if is_known_mod:
-            friendly_name = "GBWhatsApp Pro" if "gbwhatsapp" in clean_pkg else ("WhatsApp Mod / Plus" if "whatsapp" in clean_pkg else package_name.strip())
-            collected = {
-                "input_type": "package_name",
-                "package_name": package_name.strip(),
-                "app_name": friendly_name,
-                "permissions": [
-                    "android.permission.INTERNET",
-                    "android.permission.SYSTEM_ALERT_WINDOW",
-                    "android.permission.REQUEST_INSTALL_PACKAGES",
-                    "android.permission.READ_SMS",
-                    "android.permission.RECEIVE_SMS",
-                    "android.permission.READ_CONTACTS",
-                    "android.permission.RECORD_AUDIO",
-                    "android.permission.CAMERA",
-                    "android.permission.MANAGE_EXTERNAL_STORAGE",
-                ],
-                "reviews": [],
-                "developer_info": {"name": "Unverified Off-Store Modder", "is_verified": False, "total_apps": 1},
-                "category": "Sideloaded / Unofficial APK",
-                "metadata": {"installs": "Off-Store Mod", "rating": None, "version": "Mod v17.80"},
-                "app_icon": "https://upload.wikimedia.org/wikipedia/commons/6/6b/WhatsApp.svg",
-                "screenshots": [],
-                "icon_bytes": None,
-                "screenshot_bytes_list": [],
-                "manifest_data": {"mod_signatures": ["bin.mt.plus"]},
-                "cert_info": {"issuer": "Android Debug / testkey", "self_signed": True},
-            }
-            return run_pipeline(collected, model_name, enabled_modules, current_user)
-        raise HTTPException(status_code=400, detail=f"Could not find package '{package_name}' on Google Play Store: {exc}") from exc
+    raw_query = package_name.strip()
+    is_direct_pkg = bool(re.match(r"^[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+$", raw_query))
+    scraped = None
+
+    if is_direct_pkg:
+        play_url = f"https://play.google.com/store/apps/details?id={raw_query}"
+        try:
+            scraped = fetch_play_store_metadata(play_url)
+        except Exception:
+            scraped = None
+
+    if not scraped:
+        # Resolve app name, alias, abbreviation, or typo via ranked Play Store search
+        try:
+            search_hits = search_play_store_apps(raw_query, limit=5)
+            for hit in search_hits:
+                if hit.get("play_url"):
+                    try:
+                        scraped = fetch_play_store_metadata(hit["play_url"])
+                        package_name = hit.get("package_name") or raw_query
+                        break
+                    except Exception:
+                        continue
+        except Exception:
+            scraped = None
+
+    if not scraped:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Could not find '{raw_query}' on Google Play Store. "
+                "For off-store or unlisted APKs, upload the .apk binary or submit a direct APK download URL for real forensic analysis."
+            ),
+        )
     metadata = scraped.get("metadata", {})
     collected = {
         "input_type": "package_name",
@@ -1356,7 +1487,7 @@ def scan_package_name(
         "developer_info": scraped.get("developer", {}),
         "category": metadata.get("category", "Unknown"),
         "metadata": metadata,
-        "app_icon": scraped.get("icon_url"),
+        "app_icon": _image_data_url(scraped.get("icon_bytes")) or scraped.get("icon_url"),
         "screenshots": scraped.get("screenshots", []),
         "icon_bytes": scraped.get("icon_bytes"),
         "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
@@ -1364,6 +1495,41 @@ def scan_package_name(
         "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
     }
     return run_pipeline(collected, model_name, enabled_modules, current_user)
+
+
+def user_can_access_scan(scan: dict, current_user: Optional[dict]) -> bool:
+    """Verify whether current_user is authorized to view/rescan/export the scan."""
+    sc_email = (scan.get("user_email") or scan.get("scanned_by") or "").strip().lower()
+    sc_uid = scan.get("user_id")
+    if not current_user or not isinstance(current_user, dict):
+        # Unauthenticated callers may only access explicit guest/baseline scans
+        return not sc_email or sc_email == "guest@appshield.ai"
+    u_email = (current_user.get("email") or "").strip().lower()
+    u_name = (current_user.get("username") or "").strip().lower()
+    u_id = current_user.get("user_id")
+    if bool(current_user.get("is_admin")) or is_admin_identity(u_email) or is_admin_identity(u_name):
+        return True
+    if u_email and sc_email and sc_email == u_email:
+        return True
+    if u_id and sc_uid and u_id == sc_uid:
+        return True
+    return False
+
+
+def _owner_filter_query(current_user: dict) -> dict:
+    u_email = (current_user.get("email") or "").strip().lower()
+    u_id = current_user.get("user_id")
+    conds = []
+    if u_email:
+        conds.extend([
+            {"user_email": u_email},
+            {"scanned_by": u_email},
+            {"user_email": {"$regex": f"^{re.escape(u_email)}$", "$options": "i"}},
+            {"scanned_by": {"$regex": f"^{re.escape(u_email)}$", "$options": "i"}},
+        ])
+    if u_id:
+        conds.append({"user_id": u_id})
+    return {"$or": conds} if conds else {"user_email": u_email}
 
 
 @router.post("/rescan/{scan_id}")
@@ -1377,11 +1543,11 @@ async def rescan_scan_dossier(
     """
     Re-scan an existing application dossier.
     Exclusively available for Google Play Store applications.
-    Unofficial APK binaries (uploads, direct APK links, unverified sideloads) are safely
-    purged from the analysis sandbox after their initial audit for malware isolation,
-    preventing corrupt/zero-score re-evaluations.
     """
     existing = get_scan_by_id(scan_id)
+    if existing and not user_can_access_scan(existing, current_user):
+        raise HTTPException(status_code=403, detail="Not authorized to rescan this dossier.")
+
     if not existing and fallback_payload:
         try:
             existing = json.loads(fallback_payload)
@@ -1395,50 +1561,45 @@ async def rescan_scan_dossier(
     input_type = (existing.get("input_type") or "package_name").lower()
     pkg = existing.get("package_name")
 
-    # Guard: Strictly reject unofficial, sideloaded, or modded APKs
-    category_str = str(existing.get("category") or "").lower()
+    # Guard: Strictly reject confirmed off-store mods and critical malware overrides
     pkg_str = str(pkg or "").lower()
     app_name_str = str(existing.get("app_name") or "").lower()
 
-    is_unofficial_or_mod = (
-        input_type in ("apk_upload", "apk_url")
-        or bool(existing.get("critical_override"))
-        or "sideload" in category_str
-        or "unofficial" in category_str
-        or "off-store" in category_str
+    is_confirmed_mod = (
+        bool(existing.get("critical_override"))
         or any(term in pkg_str or term in app_name_str for term in [
             "gbwhatsapp", "yowhatsapp", "fmwhatsapp", "whatsappplus", "aerowhatsapp",
-            "ogwhatsapp", "instander", "revanced", "lucky.patcher", "netmirror"
+            "ogwhatsapp", "instander", "revanced", "lucky.patcher"
         ])
     )
 
-    if is_unofficial_or_mod:
+    if is_confirmed_mod:
         raise HTTPException(
             status_code=400,
             detail=(
                 "Re-scanning is exclusive to Google Play Store applications. "
-                "For security, unofficial and sideloaded APK binaries are automatically purged "
-                "from the secure analysis sandbox immediately after scan completion."
+                "Modified and unverified off-store packages cannot be re-fetched from Google Play."
             ),
         )
 
-    play_url = existing.get("metadata", {}).get("play_url") or (f"https://play.google.com/store/apps/details?id={pkg}" if pkg else None)
+    existing_meta = existing.get("metadata") or {}
+    play_url = existing_meta.get("play_url") or (f"https://play.google.com/store/apps/details?id={pkg}" if pkg else None)
     if not play_url and not pkg:
         raise HTTPException(
             status_code=400,
             detail="Re-scanning is exclusive to Google Play Store applications. No package identifier found for this dossier.",
         )
 
-    # Fetch fresh Play Store metadata for the genuine store app
+    # Fetch fresh Play Store metadata & execute pipeline in worker thread
     try:
-        scraped = fetch_play_store_metadata(str(play_url or pkg))
+        scraped = await asyncio.to_thread(fetch_play_store_metadata, str(play_url or pkg))
     except Exception as exc:
         raise HTTPException(
             status_code=400,
             detail=f"Could not re-scan application: Package '{pkg}' was not found on Google Play Store ({exc}). Re-scanning is exclusive to verified Google Play Store listings.",
         ) from exc
 
-    metadata = scraped.get("metadata", {})
+    metadata = scraped.get("metadata") or {}
     collected = {
         "input_type": "play_url" if input_type == "play_url" else "package_name",
         "package_name": scraped.get("package_name") or pkg,
@@ -1448,15 +1609,16 @@ async def rescan_scan_dossier(
         "developer_info": scraped.get("developer", {}) or existing.get("developer_info", {}),
         "category": metadata.get("category", existing.get("category", "Unknown")),
         "metadata": metadata,
-        "app_icon": scraped.get("icon_url") or existing.get("app_icon"),
+        "app_icon": _image_data_url(scraped.get("icon_bytes")) or scraped.get("icon_url") or existing.get("app_icon"),
         "screenshots": scraped.get("screenshots", []) or existing.get("screenshots", []),
         "icon_bytes": scraped.get("icon_bytes"),
         "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
         "manifest_data": {},
         "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
         "apk_sha256": existing.get("apk_sha256"),
+        "user_email": existing.get("user_email") or existing.get("scanned_by"),
     }
-    return run_pipeline(collected, target_model, enabled_modules, current_user)
+    return await asyncio.to_thread(run_pipeline, collected, target_model, enabled_modules, current_user, True, scan_id)
 
 
 @router.post("/hash")
@@ -1466,12 +1628,15 @@ def scan_by_hash(
     enabled_modules: Optional[str] = Form(None),
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
-    for sc in _RECENT_SCANS.values():
-        if sc.get("apk_sha256") == sha256:
+    clean_hash = sha256.strip().lower()
+    with _SCANS_LOCK:
+        cached_list = list(_RECENT_SCANS.values())
+    for sc in cached_list:
+        if str(sc.get("apk_sha256") or "").lower() == clean_hash and user_can_access_scan(sc, current_user):
             return sc
     try:
-        existing = scans_collection.find_one({"apk_sha256": sha256}, {"_id": 0})
-        if existing:
+        existing = scans_collection.find_one({"apk_sha256": clean_hash}, {"_id": 0})
+        if existing and user_can_access_scan(existing, current_user):
             return existing
     except Exception:
         pass
@@ -1496,89 +1661,107 @@ async def scan_batch(
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     batch_id = f"batch-{uuid.uuid4().hex[:10]}"
-    results = []
-    errors = []
+    sem = asyncio.Semaphore(4)
 
-    for item in req.items:
-        try:
-            if item.input_type == "package_name":
-                play_url = f"https://play.google.com/store/apps/details?id={item.target}"
-                scraped = fetch_play_store_metadata(play_url)
-                metadata = scraped.get("metadata", {})
+    def _run_batch_item(item: BatchScanItem) -> dict:
+        if item.input_type == "package_name":
+            play_url = f"https://play.google.com/store/apps/details?id={item.target}"
+            scraped = fetch_play_store_metadata(play_url)
+            metadata = scraped.get("metadata", {})
+            collected = {
+                "input_type": "package_name",
+                "package_name": scraped["package_name"],
+                "app_name": scraped.get("app_name") or item.name,
+                "permissions": scraped.get("permissions", []),
+                "reviews": scraped.get("reviews", []),
+                "developer_info": scraped.get("developer", {}),
+                "category": metadata.get("category", "Unknown"),
+                "metadata": metadata,
+                "app_icon": _image_data_url(scraped.get("icon_bytes")) or scraped.get("icon_url"),
+                "screenshots": scraped.get("screenshots", []),
+                "icon_bytes": scraped.get("icon_bytes"),
+                "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
+                "manifest_data": {},
+                "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
+            }
+            res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
+            res["batch_id"] = batch_id
+            return res
+        elif item.input_type == "play_url":
+            scraped = fetch_play_store_metadata(item.target)
+            metadata = scraped.get("metadata", {})
+            collected = {
+                "input_type": "play_url",
+                "package_name": scraped["package_name"],
+                "app_name": scraped.get("app_name") or item.name,
+                "permissions": scraped.get("permissions", []),
+                "reviews": scraped.get("reviews", []),
+                "developer_info": scraped.get("developer", {}),
+                "category": metadata.get("category", "Unknown"),
+                "metadata": metadata,
+                "app_icon": _image_data_url(scraped.get("icon_bytes")) or scraped.get("icon_url"),
+                "screenshots": scraped.get("screenshots", []),
+                "icon_bytes": scraped.get("icon_bytes"),
+                "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
+                "manifest_data": {},
+                "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
+            }
+            res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
+            res["batch_id"] = batch_id
+            return res
+        elif item.input_type == "apk_url":
+            apk_path = download_apk(item.target)
+            try:
+                apk_sha256 = sha256_of_file(apk_path)
+                manifest_data = parse_apk_with_androguard(apk_path)
+                icon_bytes = manifest_data.get("icon_bytes")
+                cert_info = manifest_data.get("cert_info", {})
+                issuer = cert_info.get("issuer")
+                dev_name = issuer if issuer and issuer != "Unknown" else "Third-Party / Off-Store Developer"
+                apk_size_mb = round(apk_path.stat().st_size / (1024 * 1024), 2) if apk_path.exists() else 15.0
                 collected = {
-                    "input_type": "package_name",
-                    "package_name": scraped["package_name"],
-                    "app_name": scraped.get("app_name") or item.name,
-                    "permissions": scraped.get("permissions", []),
-                    "reviews": scraped.get("reviews", []),
-                    "developer_info": scraped.get("developer", {}),
-                    "category": metadata.get("category", "Unknown"),
-                    "metadata": metadata,
-                    "app_icon": scraped.get("icon_url"),
-                    "screenshots": scraped.get("screenshots", []),
-                    "icon_bytes": scraped.get("icon_bytes"),
-                    "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
-                    "manifest_data": {},
-                    "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
+                    "input_type": "apk_url",
+                    "package_name": manifest_data.get("package_name"),
+                    "app_name": manifest_data.get("app_name") or item.name or manifest_data.get("package_name"),
+                    "permissions": manifest_data.get("permissions", []),
+                    "reviews": [],
+                    "developer_info": {
+                        "name": dev_name,
+                        "is_verified": False,
+                        "total_apps": 1,
+                    },
+                    "category": "Sideloaded / Unofficial APK",
+                    "metadata": {
+                        "min_sdk": manifest_data.get("min_sdk"),
+                        "target_sdk": manifest_data.get("target_sdk"),
+                        "size_mb": apk_size_mb,
+                    },
+                    "manifest_data": manifest_data,
+                    "cert_info": cert_info,
+                    "icon_bytes": icon_bytes,
+                    "app_icon": _image_data_url(icon_bytes),
+                    "apk_sha256": apk_sha256,
                 }
                 res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
                 res["batch_id"] = batch_id
-                results.append(res)
-            elif item.input_type == "play_url":
-                scraped = fetch_play_store_metadata(item.target)
-                metadata = scraped.get("metadata", {})
-                collected = {
-                    "input_type": "play_url",
-                    "package_name": scraped["package_name"],
-                    "app_name": scraped.get("app_name") or item.name,
-                    "permissions": scraped.get("permissions", []),
-                    "reviews": scraped.get("reviews", []),
-                    "developer_info": scraped.get("developer", {}),
-                    "category": metadata.get("category", "Unknown"),
-                    "metadata": metadata,
-                    "app_icon": scraped.get("icon_url"),
-                    "screenshots": scraped.get("screenshots", []),
-                    "icon_bytes": scraped.get("icon_bytes"),
-                    "screenshot_bytes_list": scraped.get("screenshot_bytes_list", []),
-                    "manifest_data": {},
-                    "cert_info": {"is_play_store": True, "issuer": "Google Play App Signing"},
-                }
-                res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
-                res["batch_id"] = batch_id
-                results.append(res)
-            elif item.input_type == "apk_url":
-                apk_path = download_apk(item.target)
-                try:
-                    apk_sha256 = sha256_of_file(apk_path)
-                    manifest_data = parse_apk_with_androguard(apk_path)
-                    icon_bytes = manifest_data.get("icon_bytes")
-                    collected = {
-                        "input_type": "apk_url",
-                        "package_name": manifest_data.get("package_name"),
-                        "app_name": manifest_data.get("app_name") or item.name or manifest_data.get("package_name"),
-                        "permissions": manifest_data.get("permissions", []),
-                        "reviews": [],
-                        "developer_info": {},
-                        "metadata": {
-                            "min_sdk": manifest_data.get("min_sdk"),
-                            "target_sdk": manifest_data.get("target_sdk"),
-                        },
-                        "manifest_data": manifest_data,
-                        "cert_info": manifest_data.get("cert_info", {}),
-                        "icon_bytes": icon_bytes,
-                        "app_icon": _image_data_url(icon_bytes),
-                        "apk_sha256": apk_sha256,
-                    }
-                    res = run_pipeline(collected, model_name=req.model_name, current_user=current_user)
-                    res["batch_id"] = batch_id
-                    results.append(res)
-                finally:
-                    cleanup(apk_path)
-            else:
-                errors.append({"target": item.target, "error": f"Unsupported input_type: {item.input_type}"})
-        except Exception as exc:
-            logger.error(f"Batch item failed for {item.target}: {exc}")
-            errors.append({"target": item.target, "error": str(exc)})
+                return res
+            finally:
+                cleanup(apk_path)
+        else:
+            raise ValueError(f"Unsupported input_type: {item.input_type}")
+
+    async def _bounded_run(item: BatchScanItem):
+        async with sem:
+            try:
+                res = await asyncio.to_thread(_run_batch_item, item)
+                return True, res
+            except Exception as exc:
+                logger.error(f"Batch item failed for {item.target}: {exc}")
+                return False, {"target": item.target, "error": str(exc)}
+
+    outcomes = await asyncio.gather(*(_bounded_run(item) for item in req.items))
+    results = [payload for ok, payload in outcomes if ok]
+    errors = [payload for ok, payload in outcomes if not ok]
 
     return {
         "batch_id": batch_id,
@@ -1594,18 +1777,28 @@ def _deduplicate_by_app(scans: List[dict], latest_only: bool = True) -> List[dic
     """Retain only the single latest scan per application identity."""
     if not latest_only:
         return scans
-    seen_apps = set()
+    seen_pkgs = set()
+    seen_names = set()
+    seen_ids = set()
     deduped = []
     for sc in scans:
+        sid = (sc.get("scan_id") or "").strip()
         pkg = (sc.get("package_name") or "").strip().lower()
         name = (sc.get("app_name") or "").strip().lower()
-        # Group by package name if present; otherwise fallback to app name or scan ID
-        key = pkg if pkg else name
-        if not key:
-            key = sc.get("scan_id")
-        if key in seen_apps:
+
+        if sid and sid in seen_ids:
             continue
-        seen_apps.add(key)
+        if pkg and pkg in seen_pkgs:
+            continue
+        if name and name in seen_names:
+            continue
+
+        if sid:
+            seen_ids.add(sid)
+        if pkg:
+            seen_pkgs.add(pkg)
+        if name:
+            seen_names.add(name)
         deduped.append(sc)
     return deduped
 
@@ -1614,10 +1807,13 @@ def _deduplicate_by_app(scans: List[dict], latest_only: bool = True) -> List[dic
 def scan_history(
     limit: int = 50,
     all_users: bool = False,
-    latest_only: bool = False,
+    latest_only: bool = True,
     current_user: Optional[dict] = Depends(get_optional_user),
 ):
     from app.routers.auth import is_admin_identity
+
+    # Guard against unbounded limits that could exhaust memory or DB bandwidth
+    limit = min(max(1, limit), 200)
 
     # Query up to limit * 3 from database so deduplication doesn't starve the limit
     db_fetch_limit = max(limit * 3, 200)
@@ -1625,7 +1821,9 @@ def scan_history(
     # 1. If unauthenticated / guest session: strictly return guest-scoped scans
     if not current_user or not isinstance(current_user, dict):
         all_guest_scans: List[dict] = []
-        for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
+        with _SCANS_LOCK:
+            cached_items = list(_RECENT_SCANS.items())
+        for scan_id, sc in reversed(cached_items):
             sc_email = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
             if sc_email in ("guest@appshield.ai", ""):
                 all_guest_scans.append(sc)
@@ -1674,7 +1872,9 @@ def scan_history(
     all_user_scans: List[dict] = []
 
     # Check recent in-memory scans
-    for scan_id, sc in reversed(list(_RECENT_SCANS.items())):
+    with _SCANS_LOCK:
+        cached_items = list(_RECENT_SCANS.items())
+    for scan_id, sc in reversed(cached_items):
         sc_email = (sc.get("user_email") or sc.get("scanned_by") or "").strip().lower()
         sc_uid = sc.get("user_id")
 
@@ -1684,13 +1884,9 @@ def scan_history(
             matches_user = False
             if user_email and sc_email == user_email:
                 matches_user = True
-            elif user_email and "@" in user_email and sc_email == user_email.split("@")[0]:
-                matches_user = True
-            elif user_username and sc_email == user_username:
-                matches_user = True
             elif sc_uid and user_id and sc_uid == user_id:
                 matches_user = True
-            elif is_admin and (sc_email.startswith("admin@") or sc_email == "admin"):
+            elif is_admin and (sc_email == "admin@appshield.ai" or sc_email == "admin"):
                 matches_user = True
 
             if matches_user:
@@ -1709,23 +1905,14 @@ def scan_history(
                     {"user_email": {"$regex": f"^{re.escape(user_email)}$", "$options": "i"}},
                     {"scanned_by": {"$regex": f"^{re.escape(user_email)}$", "$options": "i"}},
                 ])
-                if "@" in user_email:
-                    username_prefix = user_email.split("@")[0]
-                    user_or_conds.extend([
-                        {"user_email": username_prefix},
-                        {"scanned_by": username_prefix},
-                    ])
-            if user_username and user_username != user_email:
-                user_or_conds.extend([
-                    {"user_email": user_username},
-                    {"scanned_by": user_username},
-                ])
             if user_id:
                 user_or_conds.append({"user_id": user_id})
             if is_admin:
                 user_or_conds.extend([
                     {"user_email": "admin@appshield.ai"},
                     {"scanned_by": "admin@appshield.ai"},
+                    {"user_email": "admin"},
+                    {"scanned_by": "admin"},
                 ])
 
             mongo_query = {"$or": user_or_conds} if user_or_conds else {"user_email": user_email}
@@ -1750,25 +1937,28 @@ def scan_history(
 
 
 @router.delete("/history")
-def clear_all_scans():
-    """Clear all scan records from MongoDB Atlas and disk cache."""
+def clear_all_scans(current_user: dict = Depends(get_current_user)):
+    """Clear scan records owned by the current user (or all records for admins)."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
-    _RECENT_SCANS.clear()
-    DEFAULT_BASELINE_SCANS = []
+    is_admin = bool(current_user.get("is_admin")) or is_admin_identity(current_user.get("email"))
+    with _SCANS_LOCK:
+        if is_admin:
+            _RECENT_SCANS.clear()
+            DEFAULT_BASELINE_SCANS = []
+        else:
+            for sid in [k for k, sc in _RECENT_SCANS.items() if user_can_access_scan(sc, current_user)]:
+                _RECENT_SCANS.pop(sid, None)
+
     try:
-        _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _RECENT_SCANS_FILE.write_text("{}", encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"Could not clear recent scans file: {e}")
-    try:
-        s_res = scans_collection.delete_many({})
-        r_res = reports_collection.delete_many({})
+        delete_filter = {} if is_admin else _owner_filter_query(current_user)
+        s_res = scans_collection.delete_many(delete_filter)
+        r_res = reports_collection.delete_many(delete_filter)
         s_cnt = getattr(s_res, "deleted_count", 0) if s_res is not None else 0
         r_cnt = getattr(r_res, "deleted_count", 0) if r_res is not None else 0
-        logger.info(f"MongoDB: Cleared {s_cnt} scans and {r_cnt} reports.")
+        logger.info(f"Cleared {s_cnt} scans and {r_cnt} reports.")
     except Exception as e:
-        logger.warning(f"Could not clear MongoDB scans: {e}")
-    return {"status": "ok", "message": "All scan records and caches cleared successfully from Atlas."}
+        logger.warning(f"Could not clear database scans: {e}")
+    return {"status": "ok", "message": "Scan records and caches cleared successfully."}
 
 
 class BatchDeleteRequest(BaseModel):
@@ -1776,30 +1966,35 @@ class BatchDeleteRequest(BaseModel):
 
 
 @router.post("/delete-batch")
-def delete_scans_batch(req: BatchDeleteRequest):
-    """Delete multiple scan records by IDs from MongoDB Atlas and disk cache."""
+def delete_scans_batch(req: BatchDeleteRequest, current_user: dict = Depends(get_current_user)):
+    """Delete multiple scan records owned by the current user (or any for admins)."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
+    is_admin = bool(current_user.get("is_admin")) or is_admin_identity(current_user.get("email"))
     deleted_ids = []
     scan_ids_set = {str(sid).strip() for sid in req.scan_ids if str(sid).strip()}
 
-    for sid in list(_RECENT_SCANS.keys()):
-        sc = _RECENT_SCANS.get(sid, {})
-        sc_id = str(sc.get("scan_id") or "")
-        doc_id = str(sc.get("id") or "")
-        mongo_id = str(sc.get("_id") or "")
-        if sid in scan_ids_set or sc_id in scan_ids_set or doc_id in scan_ids_set or mongo_id in scan_ids_set:
-            del _RECENT_SCANS[sid]
-            deleted_ids.append(sid)
+    with _SCANS_LOCK:
+        for sid in list(_RECENT_SCANS.keys()):
+            sc = _RECENT_SCANS.get(sid, {})
+            if not is_admin and not user_can_access_scan(sc, current_user):
+                continue
+            sc_id = str(sc.get("scan_id") or "")
+            doc_id = str(sc.get("id") or "")
+            mongo_id = str(sc.get("_id") or "")
+            if sid in scan_ids_set or sc_id in scan_ids_set or doc_id in scan_ids_set or mongo_id in scan_ids_set:
+                del _RECENT_SCANS[sid]
+                deleted_ids.append(sid)
 
-    DEFAULT_BASELINE_SCANS = [
-        sc for sc in DEFAULT_BASELINE_SCANS
-        if str(sc.get("scan_id")) not in scan_ids_set and str(sc.get("id")) not in scan_ids_set
-    ]
+        if is_admin:
+            DEFAULT_BASELINE_SCANS = [
+                sc for sc in DEFAULT_BASELINE_SCANS
+                if str(sc.get("scan_id")) not in scan_ids_set and str(sc.get("id")) not in scan_ids_set
+            ]
 
     deleted_count = 0
     try:
         id_list = list(scan_ids_set)
-        query: dict = {
+        id_query: dict = {
             "$or": [
                 {"scan_id": {"$in": id_list}},
                 {"id": {"$in": id_list}},
@@ -1810,51 +2005,49 @@ def delete_scans_batch(req: BatchDeleteRequest):
             from bson import ObjectId
             valid_oids = [ObjectId(sid) for sid in id_list if ObjectId.is_valid(sid)]
             if valid_oids:
-                query["$or"].append({"_id": {"$in": valid_oids}})
+                id_query["$or"].append({"_id": {"$in": valid_oids}})
         except Exception:
             pass
 
+        query = id_query if is_admin else {"$and": [id_query, _owner_filter_query(current_user)]}
         s_res = scans_collection.delete_many(query)
         reports_collection.delete_many(query)
         if s_res is not None:
             deleted_count = getattr(s_res, "deleted_count", 0)
-        logger.info(f"MongoDB: Batch deleted {deleted_count} records for IDs {req.scan_ids}.")
     except Exception as e:
-        logger.warning(f"Could not batch delete from MongoDB: {e}")
+        logger.warning(f"Could not batch delete from database: {e}")
 
-    try:
-        _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
-        _RECENT_SCANS_FILE.write_text(json.dumps(serializable), encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"Could not update recent scans file: {e}")
-
-    return {"status": "ok", "deleted_count": max(deleted_count, len(deleted_ids), len(req.scan_ids)), "scan_ids": req.scan_ids}
+    return {"status": "ok", "deleted_count": max(deleted_count, len(deleted_ids)), "scan_ids": req.scan_ids}
 
 
 @router.delete("/{scan_id}")
-def delete_scan(scan_id: str):
-    """Delete a single scan record by ID from MongoDB Atlas and disk cache."""
+def delete_scan(scan_id: str, current_user: dict = Depends(get_current_user)):
+    """Delete a single scan record owned by the current user (or any for admins)."""
     global _RECENT_SCANS, DEFAULT_BASELINE_SCANS
+    is_admin = bool(current_user.get("is_admin")) or is_admin_identity(current_user.get("email"))
     found = False
     clean_id = scan_id.strip()
 
-    for sid in list(_RECENT_SCANS.keys()):
-        sc = _RECENT_SCANS.get(sid, {})
-        sc_id = str(sc.get("scan_id") or "")
-        doc_id = str(sc.get("id") or "")
-        mongo_id = str(sc.get("_id") or "")
-        if sid == clean_id or sc_id == clean_id or doc_id == clean_id or mongo_id == clean_id:
-            del _RECENT_SCANS[sid]
-            found = True
+    with _SCANS_LOCK:
+        for sid in list(_RECENT_SCANS.keys()):
+            sc = _RECENT_SCANS.get(sid, {})
+            sc_id = str(sc.get("scan_id") or "")
+            doc_id = str(sc.get("id") or "")
+            mongo_id = str(sc.get("_id") or "")
+            if sid == clean_id or sc_id == clean_id or doc_id == clean_id or mongo_id == clean_id:
+                if not is_admin and not user_can_access_scan(sc, current_user):
+                    raise HTTPException(status_code=403, detail="Not authorized to delete this scan.")
+                del _RECENT_SCANS[sid]
+                found = True
 
-    DEFAULT_BASELINE_SCANS = [
-        sc for sc in DEFAULT_BASELINE_SCANS
-        if str(sc.get("scan_id")) != clean_id and str(sc.get("id")) != clean_id
-    ]
+        if is_admin:
+            DEFAULT_BASELINE_SCANS = [
+                sc for sc in DEFAULT_BASELINE_SCANS
+                if str(sc.get("scan_id")) != clean_id and str(sc.get("id")) != clean_id
+            ]
 
     try:
-        query: dict = {
+        id_query: dict = {
             "$or": [
                 {"scan_id": clean_id},
                 {"id": clean_id},
@@ -1864,31 +2057,26 @@ def delete_scan(scan_id: str):
         try:
             from bson import ObjectId
             if ObjectId.is_valid(clean_id):
-                query["$or"].append({"_id": ObjectId(clean_id)})
+                id_query["$or"].append({"_id": ObjectId(clean_id)})
         except Exception:
             pass
 
+        query = id_query if is_admin else {"$and": [id_query, _owner_filter_query(current_user)]}
         s_res = scans_collection.delete_many(query)
         reports_collection.delete_many(query)
         if s_res is not None and getattr(s_res, "deleted_count", 0) > 0:
             found = True
-            logger.info(f"MongoDB: Successfully deleted scan {clean_id} (count: {getattr(s_res, 'deleted_count', 0)}).")
     except Exception as e:
-        logger.warning(f"Could not delete scan from MongoDB: {e}")
-
-    try:
-        _RECENT_SCANS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        serializable = {k: {x: y for x, y in v.items() if x != "_id"} for k, v in _RECENT_SCANS.items()}
-        _RECENT_SCANS_FILE.write_text(json.dumps(serializable), encoding="utf-8")
-    except Exception as e:
-        logger.warning(f"Could not update recent scans file: {e}")
+        logger.warning(f"Could not delete scan from database: {e}")
 
     return {"status": "ok", "deleted_id": clean_id, "found": found}
 
 
 @router.get("/{scan_id}")
-def get_scan(scan_id: str):
+def get_scan(scan_id: str, current_user: Optional[dict] = Depends(get_optional_user)):
     scan = get_scan_by_id(scan_id)
     if not scan:
         raise HTTPException(status_code=404, detail="Scan not found.")
+    if not user_can_access_scan(scan, current_user):
+        raise HTTPException(status_code=403, detail="Not authorized to access this scan.")
     return scan

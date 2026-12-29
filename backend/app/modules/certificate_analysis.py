@@ -106,8 +106,8 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
             "reasons": ["Distributed via Google Play Store — verified and protected by Google Play App Signing."],
         }
 
-    fingerprint = str(cert_info.get("sha256_fingerprint", "")).strip().lower()
-    issuer = str(cert_info.get("issuer", "")).lower()
+    fingerprint = str(cert_info.get("sha256_fingerprint") or "").strip().lower()
+    issuer = str(cert_info.get("issuer") or "").strip().lower()
     risk = 0.0
     reasons = []
 
@@ -132,7 +132,7 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
                 ],
             }
 
-    # 2. Check known malicious / modding fingerprints
+    # 2. Check known malicious / modding fingerprints and signer names
     if fingerprint and fingerprint in mal_cache:
         mal_info = mal_cache[fingerprint]
         return {
@@ -143,6 +143,17 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
                 f"Flagged by Malicious Certificate Registry ({mal_info.get('category', 'Malicious')}): {mal_info.get('description', 'Known malicious certificate')}."
             ],
         }
+    for mal_key, mal_info in mal_cache.items():
+        signer_name = (mal_info.get("signer") or "").strip().lower()
+        if signer_name and len(signer_name) >= 4 and signer_name in issuer:
+            return {
+                "module": "certificate_analysis",
+                "score": 0.92,
+                "is_debug_cert": True,
+                "reasons": [
+                    f"Signed by known malicious/modding signer '{signer_name}' ({mal_info.get('category', 'Malicious')}): {mal_info.get('description', 'Known malicious certificate')}."
+                ],
+            }
 
     # 3. Check known trusted fingerprints
     if fingerprint and fingerprint in trust_cache:
@@ -163,19 +174,21 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
             "This is a definitive indicator of an unofficial, repackaged, or modded APK."
         )
 
-    # 5. Check self-signed status
-    if cert_info.get("self_signed") is True and not is_debug_cert:
-        risk += 0.40
-        reasons.append("App is signed with an untrusted, self-signed publisher certificate.")
+    # 5. Standard Android release certificates are normally self-signed X.509; only note it mildly
+    if cert_info.get("self_signed") is True and not is_debug_cert and not fingerprint:
+        risk += 0.15
+        reasons.append("App uses an unverified self-signed certificate without an extracted fingerprint.")
 
     # 6. Check validity period
-    validity_years = cert_info.get("validity_years", 25)
-    if validity_years < 3:
-        risk += 0.25
-        reasons.append(f"Certificate validity period is suspiciously short ({validity_years:.1f} years).")
-    elif validity_years > 75:
-        risk += 0.15
-        reasons.append(f"Certificate validity period is artificially inflated ({validity_years:.1f} years), typical of automated modders.")
+    raw_validity = cert_info.get("validity_years")
+    if isinstance(raw_validity, (int, float)) and not isinstance(raw_validity, bool):
+        validity_years = float(raw_validity)
+        if validity_years < 3:
+            risk += 0.25
+            reasons.append(f"Certificate validity period is suspiciously short ({validity_years:.1f} years).")
+        elif validity_years > 75:
+            risk += 0.15
+            reasons.append(f"Certificate validity period is artificially inflated ({validity_years:.1f} years), typical of automated modders.")
 
     # 7. Check weak or legacy signature algorithms
     weak_algos = {"MD5withRSA", "SHA1withRSA"}
@@ -183,9 +196,9 @@ def analyze_certificate(cert_info: Dict, package_name: Optional[str] = None) -> 
         risk += 0.25
         reasons.append(f"Uses a weak/deprecated signature algorithm ({cert_info.get('signature_algorithm')}).")
 
-    risk = min(1.0, max(risk, 0.35 if not reasons else risk))
+    risk = min(1.0, max(risk, 0.25 if not reasons else risk))
     if not reasons:
-        reasons.append("Certificate does not match any known trusted publisher — treated as unverified third-party.")
+        reasons.append("Certificate is valid but publisher fingerprint is not in the pre-trusted allowlist.")
 
     return {
         "module": "certificate_analysis",

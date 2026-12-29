@@ -2,7 +2,7 @@
 const nextConfig = {
   reactStrictMode: true,
   experimental: {
-    optimizePackageImports: ["lucide-react", "recharts"],
+    optimizePackageImports: ["lucide-react"],
   },
   webpack: (config) => {
     if (config.output && "trustedTypes" in config.output) {
@@ -11,14 +11,15 @@ const nextConfig = {
     return config;
   },
   async rewrites() {
+    const rawUrl =
+      process.env.BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      "http://127.0.0.1:8000";
+    const backendUrl = rawUrl.replace("localhost", "127.0.0.1");
     return [
       {
         source: "/api/:path*",
-        destination: "http://localhost:8000/api/:path*",
-      },
-      {
-        source: "/static/:path*",
-        destination: "http://localhost:8000/static/:path*",
+        destination: `${backendUrl}/api/:path*`,
       },
     ];
   },

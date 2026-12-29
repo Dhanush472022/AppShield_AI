@@ -4,9 +4,12 @@ Supports Google Gemini with resilient model auto-resolution and graceful fallbac
 """
 import re
 import json
+import time
 import asyncio
 import logging
-from typing import Optional, Dict, Any
+import threading
+from typing import Optional, Dict, Any, Tuple
+import httpx
 from fastapi import APIRouter, Form, UploadFile, File, Depends, HTTPException
 
 from app.config import settings
@@ -17,73 +20,87 @@ from app.db.mongo import scans_collection
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/copilot", tags=["copilot"])
 
-_configured_gemini = False
+_GEMINI_HTTP_LOCK = threading.RLock()
+_gemini_http_client: Optional[httpx.Client] = None
+_COPILOT_CACHE_LOCK = threading.RLock()
+_COPILOT_REPLY_CACHE: Dict[str, Tuple[float, str]] = {}
+_COPILOT_CACHE_TTL = 60.0
+
+
+def _get_gemini_http_client() -> httpx.Client:
+    global _gemini_http_client
+    with _GEMINI_HTTP_LOCK:
+        if _gemini_http_client is None or _gemini_http_client.is_closed:
+            _gemini_http_client = httpx.Client(
+                timeout=httpx.Timeout(connect=2.5, read=5.0, write=3.0, pool=2.0),
+                limits=httpx.Limits(max_keepalive_connections=4, max_connections=10),
+            )
+        return _gemini_http_client
+
+
+def _resolve_gemini_model_name(requested_model: Optional[str] = None) -> Optional[str]:
+    cand = (requested_model or settings.GEMINI_MODEL or "gemini-2.5-flash").strip()
+    if cand.lower() in {"appshield-local", "default", "random_forest", "random-forest", "ensemble"}:
+        return None
+    if not cand.lower().startswith("gemini"):
+        return settings.GEMINI_MODEL or "gemini-2.5-flash"
+    return cand
+
 
 def _generate_with_gemini(prompt_full: str, requested_model: Optional[str] = None) -> Optional[str]:
     """
-    Executes generate_content across model candidates with active quota and availability fallback.
-    If a model hits 429 quota or 404, it immediately tries the next candidate.
+    Calls Gemini REST API directly via a persistent keep-alive httpx.Client.
+    Avoids the slow (~3s) deprecated google.generativeai SDK import and disables
+    internal thinking tokens on flash models for fast, crisp replies.
     """
-    api_key = settings.GEMINI_API_KEY
+    api_key = (settings.GEMINI_API_KEY or "").strip()
     if not api_key:
         return None
-    try:
-        import google.generativeai as genai
-        global _configured_gemini
-        if not _configured_gemini:
-            genai.configure(api_key=api_key)  # type: ignore
-            _configured_gemini = True
-            
-        candidates = []
-        if requested_model and requested_model not in ["appshield-local", "default"]:
-            candidates.append(requested_model)
-        if settings.GEMINI_MODEL:
-            candidates.append(settings.GEMINI_MODEL)
-            
-        # Priority list of supported Gemini models with active free quota
-        candidates.extend([
-            "gemini-3.5-flash",
-            "gemini-3.8-flash",
-            "gemini-3.1-flash-lite",
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest",
-            "gemini-3.1-pro-preview",
-        ])
-        
-        seen = set()
-        dedup_candidates = [c for c in candidates if not (c in seen or seen.add(c))]
-        
-        for cand in dedup_candidates:
-            try:
-                model = genai.GenerativeModel(cand)  # type: ignore
-                response = model.generate_content(prompt_full)
-                if response and response.text:
-                    logger.info(f"Gemini Copilot response generated successfully using {cand}.")
-                    return response.text
-            except Exception as e:
-                logger.warning(f"Gemini candidate {cand} failed: {e}. Trying next model...")
+    cand = _resolve_gemini_model_name(requested_model)
+    if not cand:
+        return None
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+    client = _get_gemini_http_client()
+
+    # Disable thinking tokens first for low-latency Q&A; fallback cleanly if model rejects thinkingConfig
+    configs = [
+        {"maxOutputTokens": 180, "temperature": 0.3, "thinkingConfig": {"thinkingBudget": 0}},
+        {"maxOutputTokens": 180, "temperature": 0.3},
+    ]
+
+    for idx, gen_cfg in enumerate(configs):
+        payload = {
+            "contents": [{"parts": [{"text": prompt_full}]}],
+            "generationConfig": gen_cfg,
+        }
+        try:
+            resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code == 400 and idx == 0 and "thinking" in resp.text.lower():
                 continue
-                
-        return None
-    except Exception as e:
-        logger.warning(f"Could not execute Gemini generation: {e}")
-        return None
+            if resp.status_code != 200:
+                logger.debug(f"Gemini {cand} returned HTTP {resp.status_code}: {resp.text[:160]}")
+                return None
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if candidates:
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                if text:
+                    return text
+            return None
+        except Exception as e:
+            logger.debug(f"Gemini candidate {cand} failed ({e}). Using local engine.")
+            return None
+    return None
 
 
 def get_gemini_client(requested_model: Optional[str] = None):
-    """Returns an active Gemini model or None."""
-    api_key = settings.GEMINI_API_KEY
-    if not api_key:
+    """Returns configured model identifier if Gemini API key is set, else None."""
+    if not (settings.GEMINI_API_KEY or "").strip():
         return None
-    try:
-        import google.generativeai as genai
-        global _configured_gemini
-        if not _configured_gemini:
-            genai.configure(api_key=api_key)  # type: ignore
-            _configured_gemini = True
-        return genai.GenerativeModel(settings.GEMINI_MODEL or "gemini-3.5-flash")  # type: ignore
-    except Exception:
-        return None
+    return _resolve_gemini_model_name(requested_model)
 
 
 def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
@@ -98,7 +115,7 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
     prediction = scan_ctx.get("prediction") or ("Safe" if score_rounded < 30 else "Suspicious" if score_rounded < 70 else "Fraudulent")
 
     confidence = round(float(scan_ctx.get("confidence") or 99.9), 1)
-    model_used = scan_ctx.get("model_used") or "LightGBM"
+    model_used = scan_ctx.get("model_used") or "Random Forest"
     
     # 8 Forensic Modules
     ms = scan_ctx.get("module_scores") or {}
@@ -173,15 +190,77 @@ def _format_scan_telemetry(scan_ctx: Optional[dict]) -> str:
     return "\n".join(summary_lines)
 
 
-SYSTEM_PROMPT = """You are AppShield AI Copilot, a helpful mobile security assistant.
-Your goal is to answer questions about Android app safety concisely and naturally, like a knowledgeable expert speaking directly to a user.
+SYSTEM_PROMPT = """You are AppShield AI Copilot, a specialized mobile application security threat analyst.
+Your purpose is exclusively mobile application security, Android malware analysis, permissions audit, APK integrity, and explaining AppShield threat dossiers.
 
-GUIDELINES:
-1. SHORT & DIRECT: Answer in 2 to 3 sentences max (under 45 words). Never write long essays or walls of text.
-2. NATURAL CONVERSATIONAL TONE: Talk naturally like a real assistant. Do NOT use rigid robotic templates (never use repeated headers like "Verdict:", "Why:", "What to do:").
-3. CLEAR & SIMPLE: Explain risks in straightforward terms without technical jargon (e.g., explain permissions as what they can access on the phone).
-4. DIRECTLY RELEVANT: Answer the user's specific question immediately.
+STRICT DOMAIN BOUNDARY & OFF-TOPIC RULES:
+- You ONLY answer questions about mobile applications, Android security, permissions, APK analysis, privacy risks, malware/fraud threats, and AppShield forensic metrics.
+- If the user asks general, unrelated, or off-topic questions (such as coding tutorials, GitHub roadmaps, web development, recipes, homework, general chat, or non-security topics), you MUST POLITELY REFUSE in 1 or 2 sentences and guide the user back to mobile app security.
+  Example refusal: "I am specialized exclusively in mobile application security and threat intelligence for AppShield AI. I cannot help with general topics like GitHub roadmaps, but I am ready to inspect any Android app, APK file, or security permission for you!"
+- Never act as a general-purpose programming tutor or open-domain chatbot. Stay strictly within the AppShield security domain.
+
+ANSWERING GUIDELINES (FOR VALID SECURITY TOPICS):
+1. SHORT & DIRECT: Answer in 2 to 3 sentences max (under 50 words). Never write long essays or walls of text.
+2. NATURAL CONVERSATIONAL TONE: Talk naturally like a security expert. Do NOT use rigid robotic templates.
+3. CLEAR & SIMPLE: Explain risks in straightforward terms without unnecessary technical jargon.
+4. SPECIFIC: Reference the active app's risk score, permissions, or indicators when available.
 """
+
+OFF_TOPIC_REFUSAL = (
+    "I am AppShield's specialized Mobile Threat Intelligence Copilot. "
+    "I exclusively assist with Android application safety, malware detection, risk dossiers, and permission audits. "
+    "I cannot provide general coding or career roadmaps, but I'm ready to inspect any mobile app, APK link, or permission for you!"
+)
+
+
+_SECURITY_KEYWORD_RE = re.compile(
+    r"\b(?:"
+    + "|".join([
+        "app", "apps", "apk", "apks", "permission", "permissions", "scan", "scans", "risk",
+        "safe", "safety", "threat", "threats", "fraud", "fraudulent", "malware", "android",
+        "play store", "sha256", "hash", "virus", "developer", "cert", "certificate", "trojan",
+        "adware", "spyware", "package", "sideload", "mod", "whatsapp", "install", "privacy",
+        "phone", "device", "score", "dossier", "inspector", "confidence", "trust", "module",
+        "roc", "audit", "hack", "credential", "credentials", "steal"
+    ])
+    + r")\b"
+)
+
+
+def _is_off_topic_query(prompt: str) -> bool:
+    """
+    Detects if a user prompt is strictly off-topic from mobile app security,
+    such as general software development roadmaps, learning frameworks, cooking, general chat, etc.
+    """
+    lower = prompt.lower().strip()
+    if not lower:
+        return False
+
+    if _SECURITY_KEYWORD_RE.search(lower):
+        return False
+
+    # Off-topic patterns
+    off_topic_regex = [
+        r"\broad\s*map\b",
+        r"\blearn\s+(git|github|react|angular|vue|python|javascript|typescript|java|c\+\+|c#|html|css|sql|rust|go|swift)\b",
+        r"\bhow\s+to\s+learn\b",
+        r"\bcareer\s+(path|guide|advice)\b",
+        r"\brecipe\b",
+        r"\bhow\s+to\s+cook\b",
+        r"\bweather\b",
+        r"\bjoke\b",
+        r"\bpoem\b",
+        r"\bhomework\b",
+        r"\bwho\s+(won|is|was)\b",
+        r"\bmovie\b",
+        r"\bsong\b",
+        r"\btranslate\b",
+    ]
+    for pattern in off_topic_regex:
+        if re.search(pattern, lower):
+            return True
+
+    return False
 
 
 def _friendly_perm(p: str) -> str:
@@ -267,16 +346,16 @@ def _detect_intent(prompt: str) -> Dict[str, Any]:
         return {"type": "hash", "target": hash_match.group(1)}
         
     # 4. Standalone or embedded Android package name (e.g. com.whatsapp, scan com.spotify.music)
-    pkg_search = re.search(r"\b([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)\b", text)
-    if pkg_search and not ("http://" in text or "https://" in text):
+    pkg_search = re.search(r"\b([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)\b", text)
+    if pkg_search and not ("http://" in text.lower() or "https://" in text.lower()):
         pkg_candidate = pkg_search.group(1).strip()
         non_packages = (
             ".py", ".ts", ".tsx", ".js", ".json", ".html", ".css", ".md", ".txt",
             ".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".zip", ".tar", ".gz"
         )
         if not pkg_candidate.endswith(non_packages) and "." in pkg_candidate:
-            top_domains = ("com.", "org.", "net.", "io.", "co.", "in.", "app.", "us.", "de.", "uk.", "ru.", "dev.", "ai.", "android.")
-            if any(pkg_candidate.startswith(td) for td in top_domains) or len(pkg_candidate.split(".")) >= 3:
+            top_domains = ("com.", "org.", "net.", "io.", "co.", "in.", "app.", "us.", "de.", "uk.", "ru.", "dev.", "ai.", "android.", "me.", "tv.", "jp.")
+            if any(pkg_candidate.startswith(td) for td in top_domains):
                 return {"type": "package_name", "target": pkg_candidate, "package_name": pkg_candidate}
         
     return {"type": "question", "target": text}
@@ -284,6 +363,9 @@ def _detect_intent(prompt: str) -> Dict[str, Any]:
 
 def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> str:
     """Delivers short, natural security answers without jargon."""
+    if _is_off_topic_query(prompt):
+        return OFF_TOPIC_REFUSAL
+
     lower = prompt.lower()
     
     if current_scan:
@@ -304,7 +386,7 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
 
         # 1. AI Certainty & Model Queries
         if any(w in lower for w in ["confidence", "certainty", "model", "classifier", "ml", "ai"]):
-            takeaway = "All 4 AI models agree this app is safe." if is_safe else "Our AI models detected patterns typical of unverified or modified apps."
+            takeaway = "Our Random Forest security model (150 decision trees, 99.65% F1 score) confirms this app is safe." if is_safe else "Our Random Forest security model detected threat patterns typical of unverified or modified apps."
             return f"**{app_name}** is classified as **{prediction}** ({confidence}% confidence, {score:.1f}/100 Risk). {takeaway}"
 
         # 2. Permissions Query
@@ -337,7 +419,7 @@ def _local_security_answer(prompt: str, current_scan: Optional[dict] = None) -> 
 @router.get("/status")
 def get_copilot_status():
     client = get_gemini_client()
-    configured_model = settings.GEMINI_MODEL or "gemini-3.5-flash"
+    configured_model = settings.GEMINI_MODEL or "gemini-2.5-flash"
     friendly_name = configured_model.replace("-", " ").title()
     return {
         "status": "online",
@@ -385,7 +467,7 @@ async def chat_copilot(
 
     # 1. Handle Direct APK File Upload via Chat
     if file and hasattr(file, "filename") and file.filename:
-        upload_res = await scan.scan_apk_upload(file=file, model_name=ml_model_to_use, current_user=user_dict)
+        upload_res = await scan.scan_apk_upload(file=file, model_name=ml_model_to_use, enabled_modules=None, current_user=user_dict)
         app_name = upload_res.get("app_name", file.filename)
         raw_score = upload_res.get("overall_risk_score", 0)
         score = round(float(raw_score), 1) if isinstance(raw_score, (int, float)) else 0.0
@@ -408,7 +490,7 @@ async def chat_copilot(
             {"step": 1, "title": "Uploaded APK file received", "status": "completed", "time": "Just now"},
             {"step": 2, "title": "Decompiled manifest & DEX bytecode", "status": "completed", "time": "Just now"},
             {"step": 3, "title": "Extracted permissions & features", "status": "completed", "time": "Just now"},
-            {"step": 4, "title": "Executed ensemble ML fraud detection", "status": "completed", "time": "Just now"},
+            {"step": 4, "title": "Executed Random Forest ML fraud detection", "status": "completed", "time": "Just now"},
             {"step": 5, "title": "Generated security dossier & SHAP explanations", "status": "completed", "time": "Just now"},
         ]
         
@@ -427,6 +509,20 @@ async def chat_copilot(
     if not prompt_str:
         raise HTTPException(status_code=400, detail="Prompt or file must be provided.")
 
+    # Guard: Immediate domain boundary check for blatant off-topic questions
+    if _is_off_topic_query(prompt_str):
+        return {
+            "reply": OFF_TOPIC_REFUSAL,
+            "scan_result": None,
+            "steps": [],
+            "intent": "off_topic",
+            "suggestions": [
+                "Is this app safe to install?",
+                "What permissions look dangerous?",
+                "Explain the risk score",
+            ],
+        }
+
     intent = _detect_intent(prompt_str)
     
     # 2. Handle Automated Scan Intents (Play Store, APK URL, Package Name, Hash)
@@ -440,16 +536,16 @@ async def chat_copilot(
                 {"step": 1, "title": "Fetching app information from Play Store...", "status": "completed", "time": "Just now"},
                 {"step": 2, "title": "Downloading and analyzing app metadata...", "status": "completed", "time": "Just now"},
                 {"step": 3, "title": "Extracting permissions, components and features...", "status": "completed", "time": "Just now"},
-                {"step": 4, "title": "Running ML analysis (LightGBM, XGBoost, etc.)...", "status": "completed", "time": "Just now"},
+                {"step": 4, "title": "Running Random Forest ML threat analysis...", "status": "completed", "time": "Just now"},
                 {"step": 5, "title": "Generating risk report and insights...", "status": "completed", "time": "Just now"},
             ]
             try:
-                scan_res = await asyncio.to_thread(scan.scan_play_url, url=target, model_name=ml_model_to_use, current_user=user_dict)
+                scan_res = await asyncio.to_thread(scan.scan_play_url, url=target, model_name=ml_model_to_use, enabled_modules=None, current_user=user_dict)
             except Exception as e:
                 logger.warning(f"scan_play_url failed ({e}), falling back to package scan")
                 pkg = intent.get("package_name")
                 if pkg:
-                    scan_res = await asyncio.to_thread(scan.scan_package_name, package_name=pkg, model_name=ml_model_to_use, current_user=user_dict)
+                    scan_res = await asyncio.to_thread(scan.scan_package_name, package_name=pkg, model_name=ml_model_to_use, enabled_modules=None, current_user=user_dict)
                 else:
                     raise
         elif intent["type"] == "apk_url":
@@ -461,7 +557,7 @@ async def chat_copilot(
                 {"step": 5, "title": "Completed AI threat scoring & verification...", "status": "completed", "time": "Just now"},
                 {"step": 6, "title": "Sandbox temporary APK deleted (zero-persistence)...", "status": "completed", "time": "Just now"},
             ]
-            scan_res = await scan.scan_apk_url(url=target, model_name=ml_model_to_use, tracker_id=tracker_id, current_user=user_dict)
+            scan_res = await scan.scan_apk_url(url=target, model_name=ml_model_to_use, tracker_id=tracker_id, enabled_modules=None, current_user=user_dict)
         elif intent["type"] == "package_name":
             steps = [
                 {"step": 1, "title": f"Resolving package ID: {target}...", "status": "completed", "time": "Just now"},
@@ -470,7 +566,7 @@ async def chat_copilot(
                 {"step": 4, "title": "Evaluated icon similarity & clone heuristics...", "status": "completed", "time": "Just now"},
                 {"step": 5, "title": "Generated comprehensive security evaluation...", "status": "completed", "time": "Just now"},
             ]
-            scan_res = await asyncio.to_thread(scan.scan_package_name, package_name=target, model_name=ml_model_to_use, current_user=user_dict)
+            scan_res = await asyncio.to_thread(scan.scan_package_name, package_name=target, model_name=ml_model_to_use, enabled_modules=None, current_user=user_dict)
         elif intent["type"] == "hash":
             steps = [
                 {"step": 1, "title": f"Querying SHA-256 hash database: {target[:12]}...", "status": "completed", "time": "Just now"},
@@ -478,7 +574,7 @@ async def chat_copilot(
                 {"step": 3, "title": "Compiled multi-engine classification results...", "status": "completed", "time": "Just now"},
             ]
             try:
-                scan_res = await asyncio.to_thread(scan.scan_by_hash, sha256=target, model_name=ml_model_to_use, current_user=user_dict)
+                scan_res = await asyncio.to_thread(scan.scan_by_hash, sha256=target, model_name=ml_model_to_use, enabled_modules=None, current_user=user_dict)
             except Exception as e:
                 logger.warning(f"scan_by_hash failed ({e})")
                 scan_res = None
@@ -539,16 +635,9 @@ async def chat_copilot(
     # 3. Handle Question or Security Investigation Prompt
     scan_ctx = None
     if current_scan_id:
-        scan_ctx = scan.get_scan_by_id(current_scan_id)
-        if not scan_ctx:
-            scan_ctx = scan._RECENT_SCANS.get(current_scan_id)
-            if not scan_ctx:
-                try:
-                    doc = scans_collection.find_one({"scan_id": current_scan_id}, {"_id": 0})
-                    if doc:
-                        scan_ctx = doc
-                except Exception:
-                    pass
+        candidate = scan.get_scan_by_id(current_scan_id)
+        if candidate and scan.user_can_access_scan(candidate, user_dict):
+            scan_ctx = candidate
 
     # Build conversation history context
     history_ctx = ""
@@ -581,14 +670,28 @@ async def chat_copilot(
     )
 
     reply = None
-    # Try multi-candidate Gemini generator with automatic fallback across models
-    try:
-        reply = await asyncio.to_thread(_generate_with_gemini, prompt_full, model_name)
-    except Exception as e:
-        logger.warning(f"Async Gemini generation encountered error: {e}")
-        reply = None
+    cache_key = f"{scan_ctx.get('scan_id') if scan_ctx else 'none'}:{prompt_str.lower()}"
+    now = time.time()
+    if not history_ctx:
+        with _COPILOT_CACHE_LOCK:
+            cached = _COPILOT_REPLY_CACHE.get(cache_key)
+            if cached and now - cached[0] < _COPILOT_CACHE_TTL:
+                reply = cached[1]
 
+    # Call fast REST Gemini generator (no thinking tokens, keep-alive pool)
     if not reply:
+        try:
+            reply = await asyncio.to_thread(_generate_with_gemini, prompt_full, model_name)
+        except Exception as e:
+            logger.warning(f"Async Gemini generation encountered error: {e}")
+            reply = None
+
+    if reply:
+        with _COPILOT_CACHE_LOCK:
+            if len(_COPILOT_REPLY_CACHE) > 200:
+                _COPILOT_REPLY_CACHE.clear()
+            _COPILOT_REPLY_CACHE[cache_key] = (now, reply)
+    else:
         logger.info("Using local security analyst engine for copilot response.")
         reply = _local_security_answer(prompt_str, scan_ctx)
 
